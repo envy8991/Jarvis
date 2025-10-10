@@ -161,7 +161,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var lastUserPrompt: String?
     @Published private(set) var lastAssistantResponse: String?
 
-    @Published private(set) var accessibilityLabel = "Activate Jarvis"
+    @Published private(set) var accessibilityStatusLabel = "Activate Jarvis"
     @Published private(set) var statusHeadline: String?
     @Published private(set) var missionPhase: MissionPhase
     @Published private(set) var telemetry: TelemetrySnapshot
@@ -437,7 +437,11 @@ final class JarvisViewModel: NSObject, ObservableObject {
         recognitionTask = nil
 
         let audioSession = AVAudioSession.sharedInstance()
-        try audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker, .duckOthers])
+        try audioSession.setCategory(
+            .playAndRecord,
+            mode: .voiceChat,
+            options: [.allowBluetoothHFP, .defaultToSpeaker, .duckOthers]
+        )
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
         let request = SFSpeechAudioBufferRecognitionRequest()
@@ -606,26 +610,30 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private func startSpeakingAmplitudeUpdates() {
         amplitudeTimer?.invalidate()
-        amplitudeTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
-            guard let self else {
-                timer.invalidate()
-                return
-            }
-            let random = CGFloat.random(in: 0.35...1.0)
-            self.speakAmplitude = self.speakAmplitude * 0.6 + random * 0.4
-        }
+        amplitudeTimer = Timer.scheduledTimer(
+            timeInterval: 0.05,
+            target: self,
+            selector: #selector(handleAmplitudeTimer(_:)),
+            userInfo: nil,
+            repeats: true
+        )
     }
 
     private func updateAccessibilityLabel() {
         if isProcessing {
-            accessibilityLabel = "Jarvis is processing"
+            accessibilityStatusLabel = "Jarvis is processing"
         } else if isSpeaking {
-            accessibilityLabel = "Jarvis is speaking. Double tap to interrupt."
+            accessibilityStatusLabel = "Jarvis is speaking. Double tap to interrupt."
         } else if isListening {
-            accessibilityLabel = "Jarvis is listening. Double tap to stop."
+            accessibilityStatusLabel = "Jarvis is listening. Double tap to stop."
         } else {
-            accessibilityLabel = "Activate Jarvis"
+            accessibilityStatusLabel = "Activate Jarvis"
         }
+    }
+
+    @objc private func handleAmplitudeTimer(_ timer: Timer) {
+        let random = CGFloat.random(in: 0.35...1.0)
+        speakAmplitude = speakAmplitude * 0.6 + random * 0.4
     }
 
     private func updateStatusHeadline(with text: String) {
@@ -742,7 +750,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         case .responding:
             proactiveIntel = ProactiveIntel(
                 title: "Response Channel",
-                detail: "Modulating speech with rate \(voiceRate, format: .number.precision(.fractionLength(2))) and pitch \(voicePitch, format: .number.precision(.fractionLength(2))).",
+                detail: "Modulating speech with rate \(voiceRate.formatted(.number.precision(.fractionLength(2)))) and pitch \(voicePitch.formatted(.number.precision(.fractionLength(2)))).",
                 category: .system
             )
         }
@@ -857,7 +865,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 }
 
-extension JarvisViewModel: AVSpeechSynthesizerDelegate {
+@MainActor extension JarvisViewModel: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         amplitudeTimer?.invalidate()
         amplitudeTimer = nil
