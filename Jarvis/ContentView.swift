@@ -18,6 +18,25 @@ struct ContentView: View {
         .ignoresSafeArea()
         .preferredColorScheme(.dark)
         .background(Color.black)
+        .alert("System Notice", isPresented: $vm.showAlert) {
+            if vm.alertMessage == missingAPIKeyMessage {
+                Button("Open Settings") {
+                    vm.showAlert = false
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+                        vm.showSettings = true
+                    }
+                }
+            }
+            Button("Dismiss", role: .cancel) {
+                vm.showAlert = false
+            }
+        } message: {
+            Text(vm.alertMessage)
+        }
+    }
+
+    private var missingAPIKeyMessage: String {
+        JarvisError.missingAPIKey.errorDescription ?? ""
     }
 }
 
