@@ -18,42 +18,79 @@ struct JarvisHUD: View {
 
     @ViewBuilder
     private func render(for size: CGSize, time: TimeInterval) -> some View {
+        let isCompact = size.width < 700
+        let orbSize = orbDimension(for: size.width, isCompact: isCompact)
+
         ZStack {
             HolographicBackground(stars: starfield, time: time)
                 .ignoresSafeArea()
 
             VStack(spacing: 28) {
-                HStack(alignment: .top, spacing: 24) {
-                    HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
-                        DiagnosticsGrid(snapshot: vm.telemetry)
-                    }
-                    .frame(maxWidth: size.width > 820 ? 260 : .infinity)
+                Group {
+                    if isCompact {
+                        VStack(spacing: 20) {
+                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
+                                DiagnosticsGrid(snapshot: vm.telemetry)
+                            }
 
-                    VStack(spacing: 24) {
-                        CoreOrb(
-                            time: time,
-                            auraPhase: auraPhase,
-                            orbitPhase: orbitPhase,
-                            glyphs: glyphs,
-                            action: vm.handlePrimaryAction,
-                            pulseColor: pulseColor,
-                            systemImage: vm.primarySystemImage
-                        )
-                        .frame(width: min(size.width * 0.5, 360), height: min(size.width * 0.5, 360))
-                        .accessibilityLabel(vm.accessibilityStatusLabel)
-                        .accessibilityHint("Double-tap to interact with Jarvis")
+                            VStack(spacing: 20) {
+                                CoreOrb(
+                                    time: time,
+                                    auraPhase: auraPhase,
+                                    orbitPhase: orbitPhase,
+                                    glyphs: glyphs,
+                                    action: vm.handlePrimaryAction,
+                                    pulseColor: pulseColor,
+                                    systemImage: vm.primarySystemImage,
+                                    size: orbSize
+                                )
+                                .accessibilityLabel(vm.accessibilityStatusLabel)
+                                .accessibilityHint("Double-tap to interact with Jarvis")
 
-                        StatusStack()
-                            .environmentObject(vm)
-                            .frame(maxWidth: .infinity)
-                    }
+                                StatusStack()
+                                    .environmentObject(vm)
+                                    .frame(maxWidth: .infinity)
+                            }
 
-                    HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
-                        EnvironmentReadout(environment: vm.telemetry.environment)
+                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
+                                EnvironmentReadout(environment: vm.telemetry.environment)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        HStack(alignment: .top, spacing: 24) {
+                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
+                                DiagnosticsGrid(snapshot: vm.telemetry)
+                            }
+                            .frame(maxWidth: size.width > 820 ? 260 : .infinity)
+
+                            VStack(spacing: 24) {
+                                CoreOrb(
+                                    time: time,
+                                    auraPhase: auraPhase,
+                                    orbitPhase: orbitPhase,
+                                    glyphs: glyphs,
+                                    action: vm.handlePrimaryAction,
+                                    pulseColor: pulseColor,
+                                    systemImage: vm.primarySystemImage,
+                                    size: orbSize
+                                )
+                                .accessibilityLabel(vm.accessibilityStatusLabel)
+                                .accessibilityHint("Double-tap to interact with Jarvis")
+
+                                StatusStack()
+                                    .environmentObject(vm)
+                                    .frame(maxWidth: .infinity)
+                            }
+
+                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
+                                EnvironmentReadout(environment: vm.telemetry.environment)
+                            }
+                            .frame(maxWidth: size.width > 820 ? 260 : .infinity)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: size.width > 820 ? 260 : .infinity)
                 }
-                .frame(maxWidth: .infinity)
 
                 HUDPanel(title: "MISSION FEED", subtitle: "LIVE THREAD", icon: "timeline.selection") {
                     ConversationTimeline()
@@ -87,6 +124,14 @@ struct JarvisHUD: View {
         if vm.isListening { return Color(red: 0.34, green: 0.98, blue: 0.78) }
         if vm.isProcessing { return Color(red: 0.98, green: 0.72, blue: 0.12) }
         return Color(red: 0.28, green: 0.93, blue: 0.99)
+    }
+
+    private func orbDimension(for width: CGFloat, isCompact: Bool) -> CGFloat {
+        let scale: CGFloat = isCompact ? 0.6 : 0.5
+        let upperBound: CGFloat = isCompact ? 260 : 360
+        let lowerBound: CGFloat = isCompact ? 180 : 220
+        let proposed = min(width * scale, upperBound)
+        return max(proposed, lowerBound)
     }
 }
 
@@ -160,9 +205,13 @@ private struct CoreOrb: View {
     let action: () -> Void
     let pulseColor: Color
     let systemImage: String
+    let size: CGFloat
 
     var body: some View {
         Button(action: action) {
+            let baseSize: CGFloat = 360
+            let scale = max(size / baseSize, 0.1)
+
             ZStack {
                 Circle()
                     .fill(LinearGradient(colors: [Color.black.opacity(0.8), Color.black.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -187,6 +236,9 @@ private struct CoreOrb: View {
                     .foregroundStyle(pulseColor)
                     .shadow(color: pulseColor.opacity(0.9), radius: 16)
             }
+            .frame(width: baseSize, height: baseSize)
+            .scaleEffect(scale)
+            .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
     }
@@ -402,6 +454,26 @@ private struct DiagnosticCell: View {
         }
         .padding(12)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+#Preview("iPhone Portrait") {
+    JarvisHUD()
+        .environmentObject(JarvisViewModel.previewHUDModel())
+        .previewDevice("iPhone 15 Pro")
+}
+
+#Preview("Wide Layout") {
+    JarvisHUD()
+        .environmentObject(JarvisViewModel.previewHUDModel())
+        .previewDevice("iPad Pro (12.9-inch) (6th generation)")
+        .previewInterfaceOrientation(.landscapeLeft)
+}
+
+private extension JarvisViewModel {
+    @MainActor
+    static func previewHUDModel() -> JarvisViewModel {
+        JarvisViewModel()
     }
 }
 
