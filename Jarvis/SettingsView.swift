@@ -4,143 +4,41 @@ struct SettingsView: View {
     @EnvironmentObject private var vm: JarvisViewModel
     @State private var apiKey: String = UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) ?? ""
     @State private var isApiKeySecure = true
+    @State private var selectedTab: SettingsTab = .systems
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Text("Jarvis Control Room")
-                    .font(.title2.weight(.heavy))
-                    .foregroundStyle(.cyan)
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark.circle.fill")
-                        .imageScale(.large)
-                        .foregroundStyle(.cyan)
-                }
-                .buttonStyle(.plain)
-            }
+            header
 
-            Divider().overlay(Color.cyan.opacity(0.4))
+            TabSelector(selectedTab: $selectedTab)
 
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Gemini API Key")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    Group {
-                        if isApiKeySecure {
-                            SecureField("Enter your API key", text: $apiKey)
-                        } else {
-                            TextField("Enter your API key", text: $apiKey)
-                        }
-                    }
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
+            Divider().overlay(Color.cyan.opacity(0.35))
 
-                    Button {
-                        isApiKeySecure.toggle()
-                    } label: {
-                        Image(systemName: isApiKeySecure ? "eye.slash" : "eye")
-                            .foregroundStyle(.cyan)
-                    }
-                }
-
-                Button {
-                    saveApiKey()
-                } label: {
-                    Label("Save Key", systemImage: "checkmark.seal.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.cyan)
-            }
-
-            VStack(alignment: .leading, spacing: 16) {
-                Text("Voice Personality")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Speech Rate")
-                        Spacer()
-                        Text(String(format: "%.2f", vm.voiceRate))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: Binding(get: { vm.voiceRate }, set: { vm.updateVoiceRate($0) }), in: 0.35...0.65, step: 0.01)
-                        .tint(.cyan)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Pitch")
-                        Spacer()
-                        Text(String(format: "%.2f", vm.voicePitch))
-                            .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: Binding(get: { vm.voicePitch }, set: { vm.updateVoicePitch($0) }), in: 0.6...1.6, step: 0.02)
-                        .tint(.cyan)
-                }
-
-                Toggle("Auto resume listening", isOn: Binding(get: { vm.autoResumeListening }, set: { vm.updateAutoResumeListening($0) }))
-                    .toggleStyle(.switch)
-            }
-
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Speech & Memory")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-
-                Picker("Listening language", selection: Binding(get: { vm.selectedSpeechLocale }, set: { vm.updateSpeechLocale(to: $0) })) {
-                    ForEach(vm.availableSpeechLocales) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
-                .pickerStyle(.menu)
-
-                Text("Jarvis will listen and speak using \(vm.selectedSpeechLocale.displayName).")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-
-                Stepper(value: Binding(get: { vm.contextLimit }, set: { vm.updateConversationLimit($0) }), in: 2...12) {
-                    Text("Conversation memory: \(vm.contextLimit) turns")
-                }
-                .accessibilityLabel("Conversation memory limit")
-
-                if !vm.conversationEntries.isEmpty {
-                    Text("Currently retaining \(vm.conversationEntries.count) messages.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            Group {
+                switch selectedTab {
+                case .systems:
+                    SystemsConsole()
+                        .environmentObject(vm)
+                case .security:
+                    SecurityConsole(apiKey: $apiKey, isApiKeySecure: $isApiKeySecure)
+                        .environmentObject(vm)
+                case .personality:
+                    PersonalityConsole()
+                        .environmentObject(vm)
+                case .integrations:
+                    IntegrationsConsole()
+                        .environmentObject(vm)
                 }
             }
+            .transition(.opacity.combined(with: .move(edge: .trailing)))
 
-            VStack(alignment: .leading, spacing: 12) {
-                Text("System")
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Play launch chime", isOn: Binding(get: { vm.playLaunchChime }, set: { vm.updatePlayLaunchChime($0) }))
-                Toggle("Verbose status updates", isOn: Binding(get: { vm.verboseStatus }, set: { vm.updateVerboseStatus($0) }))
-
-                Button(role: .destructive) {
-                    vm.clearConversation()
-                } label: {
-                    Label("Clear Conversation", systemImage: "trash")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-            }
-
-            Spacer()
+            Spacer(minLength: 0)
         }
-        .padding(24)
-        .frame(maxWidth: 500)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(28)
+        .frame(maxWidth: 640)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 32, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 28)
+            RoundedRectangle(cornerRadius: 32)
                 .stroke(Color.cyan.opacity(0.35), lineWidth: 1.5)
         )
         .onAppear {
@@ -148,9 +46,190 @@ struct SettingsView: View {
         }
     }
 
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Control Room")
+                    .font(.title.weight(.heavy))
+                    .foregroundStyle(.cyan)
+                Text(selectedTab.tagline)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button(action: close) {
+                Image(systemName: "xmark.circle.fill")
+                    .imageScale(.large)
+                    .foregroundStyle(.cyan)
+                    .shadow(color: .cyan.opacity(0.5), radius: 8)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     private func close() {
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
             vm.showSettings = false
+        }
+    }
+}
+
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case systems
+    case security
+    case personality
+    case integrations
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .systems: return "Systems"
+        case .security: return "Security"
+        case .personality: return "Personality"
+        case .integrations: return "Integrations"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .systems: return "cpu"
+        case .security: return "lock.shield"
+        case .personality: return "face.smiling"
+        case .integrations: return "wave.3.right"
+        }
+    }
+
+    var tagline: String {
+        switch self {
+        case .systems: return "Monitor, calibrate, and sustain Jarvis' core systems."
+        case .security: return "Manage credentials, safeguards, and data hygiene."
+        case .personality: return "Tune Jarvis' voiceprint and conversational persona."
+        case .integrations: return "Configure speech, memory, and data routing preferences."
+        }
+    }
+}
+
+private struct TabSelector: View {
+    @Binding var selectedTab: SettingsTab
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(SettingsTab.allCases) { tab in
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                        selectedTab = tab
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: tab.icon)
+                        Text(tab.title.uppercased())
+                            .font(.caption.smallCaps())
+                    }
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity)
+                    .background(selectedTab == tab ? Color.cyan.opacity(0.25) : Color.black.opacity(0.35), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.cyan.opacity(selectedTab == tab ? 0.6 : 0.2), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+private struct SystemsConsole: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Live Diagnostics")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
+                DiagnosticsTile(title: "CPU Load", value: vm.telemetry.cpuUsage, unit: "%")
+                DiagnosticsTile(title: "Network", value: vm.telemetry.networkLoad, unit: "%")
+                DiagnosticsTile(title: "Integrity", value: vm.telemetry.systemIntegrity, unit: "%", accent: .green)
+                DiagnosticsTile(title: "Latency", value: vm.telemetry.latency * 1000, unit: "ms", accent: .yellow)
+            }
+
+            Divider().overlay(Color.cyan.opacity(0.2))
+
+            VStack(alignment: .leading, spacing: 14) {
+                Toggle("Auto resume listening", isOn: Binding(get: { vm.autoResumeListening }, set: { vm.updateAutoResumeListening($0) }))
+                Toggle("Play launch chime", isOn: Binding(get: { vm.playLaunchChime }, set: { vm.updatePlayLaunchChime($0) }))
+                Toggle("Verbose status updates", isOn: Binding(get: { vm.verboseStatus }, set: { vm.updateVerboseStatus($0) }))
+            }
+            .toggleStyle(.switch)
+        }
+    }
+}
+
+private struct SecurityConsole: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+    @Binding var apiKey: String
+    @Binding var isApiKeySecure: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Gemini Credentials")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 12) {
+                Group {
+                    if isApiKeySecure {
+                        SecureField("Enter your API key", text: $apiKey)
+                    } else {
+                        TextField("Enter your API key", text: $apiKey)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+
+                Button { isApiKeySecure.toggle() } label: {
+                    Image(systemName: isApiKeySecure ? "eye.slash" : "eye")
+                        .foregroundStyle(.cyan)
+                }
+            }
+
+            Button {
+                saveApiKey()
+            } label: {
+                Label("Save Key", systemImage: "checkmark.seal.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.cyan)
+
+            Divider().overlay(Color.cyan.opacity(0.2))
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Data Hygiene")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+
+                Button(role: .destructive) {
+                    vm.clearConversation()
+                } label: {
+                    Label("Clear Conversation Memory", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+
+                if !vm.conversationEntries.isEmpty {
+                    Text("Currently retaining \(vm.conversationEntries.count) messages across \(vm.contextLimit) turns.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -158,4 +237,152 @@ struct SettingsView: View {
         UserDefaults.standard.set(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: UserDefaultsKeys.apiKey)
         vm.notifyApiKeyUpdate()
     }
+}
+
+private struct PersonalityConsole: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Voice Presets")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(JarvisViewModel.VoicePersonaPreset.allCases) { preset in
+                    Button {
+                        vm.applyVoicePreset(preset)
+                    } label: {
+                        HStack(alignment: .top, spacing: 12) {
+                            Image(systemName: vm.activeVoicePreset == preset ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(.cyan)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(preset.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.cyan)
+                                Text(preset.detail)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(12)
+                        .background(Color.black.opacity(0.3), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider().overlay(Color.cyan.opacity(0.2))
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Speech Rate")
+                    Spacer()
+                    Text(String(format: "%.2f", vm.voiceRate))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(get: { vm.voiceRate }, set: { vm.updateVoiceRate($0) }), in: 0.35...0.65, step: 0.01)
+                    .tint(.cyan)
+
+                HStack {
+                    Text("Pitch")
+                    Spacer()
+                    Text(String(format: "%.2f", vm.voicePitch))
+                        .font(.footnote.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: Binding(get: { vm.voicePitch }, set: { vm.updateVoicePitch($0) }), in: 0.6...1.6, step: 0.02)
+                    .tint(.cyan)
+            }
+
+            Text("Adjusting sliders will disengage preset alignment.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct IntegrationsConsole: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Speech & Locale")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            Picker("Listening language", selection: Binding(get: { vm.selectedSpeechLocale }, set: { vm.updateSpeechLocale(to: $0) })) {
+                ForEach(vm.availableSpeechLocales) { option in
+                    Text(option.displayName).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Text("Jarvis will listen and speak using \(vm.selectedSpeechLocale.displayName).")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Divider().overlay(Color.cyan.opacity(0.2))
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Conversation Memory")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+
+                Stepper(value: Binding(get: { vm.contextLimit }, set: { vm.updateConversationLimit($0) }), in: 2...12) {
+                    Text("Retain \(vm.contextLimit) turns of dialog")
+                }
+                .accessibilityLabel("Conversation memory limit")
+
+                if let latency = vm.lastResponseLatency {
+                    Text("Latest response latency: \(latency, format: .number.precision(.fractionLength(2)))s")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+private struct DiagnosticsTile: View {
+    let title: String
+    let value: Double
+    let unit: String
+    var accent: Color = .cyan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title.uppercased())
+                .font(.caption.smallCaps())
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value, format: .number.precision(.fractionLength(1)))
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(accent)
+                Text(unit)
+                    .font(.footnote)
+                    .foregroundStyle(accent.opacity(0.7))
+            }
+            ProgressView(value: normalizedValue)
+                .tint(accent)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var normalizedValue: Double {
+        switch unit {
+        case "%": return min(max(value / 100, 0), 1)
+        case "ms": return min(max(value / 250, 0), 1)
+        default: return 0
+        }
+    }
+}
+
+#Preview {
+    SettingsView()
+        .environmentObject(JarvisViewModel())
 }

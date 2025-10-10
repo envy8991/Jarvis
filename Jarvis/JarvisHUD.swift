@@ -1,211 +1,513 @@
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 struct JarvisHUD: View {
-    @EnvironmentObject var vm: JarvisViewModel
-    @State private var particles: [Particle] = []
-    private let particleCount = 48
+    @EnvironmentObject private var vm: JarvisViewModel
+    @State private var starfield = Star.generateField(count: 120)
+    @State private var glyphs = DataGlyph.generateGlyphs()
+    @State private var auraPhase: Double = 0
+    @State private var orbitPhase: Double = 0
 
     var body: some View {
         GeometryReader { geo in
-            ZStack {
-                LinearGradient(colors: [.black, Color(red: 0.03, green: 0.11, blue: 0.2)], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
+            TimelineView(.animation) { timeline in
+                let timestamp = timeline.date.timeIntervalSinceReferenceDate
+                render(for: geo.size, time: timestamp)
+            }
+        }
+    }
 
-                ForEach(particles) { particle in
-                    Circle()
-                        .fill(Color.cyan.opacity(particle.opacity))
-                        .frame(width: particle.size, height: particle.size)
-                        .position(x: particle.x, y: particle.y)
-                        .blur(radius: 2)
-                }
+    @ViewBuilder
+    private func render(for size: CGSize, time: TimeInterval) -> some View {
+        ZStack {
+            HolographicBackground(stars: starfield, time: time)
+                .ignoresSafeArea()
 
-                VStack(spacing: 28) {
-                    Spacer()
-
-                    Button(action: vm.handlePrimaryAction) {
-                        ZStack {
-                            Circle()
-                                .stroke(pulseColor.opacity(0.35), lineWidth: 6)
-                                .scaleEffect(1.1)
-                                .blur(radius: 1)
-
-                            Circle()
-                                .fill(pulseColor.opacity(0.15))
-                                .frame(width: 120 + vm.speakAmplitude * 110, height: 120 + vm.speakAmplitude * 110)
-                                .animation(.easeInOut(duration: 0.06), value: vm.speakAmplitude)
-
-                            Image(systemName: vm.primarySystemImage)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 72, height: 72)
-                                .foregroundStyle(pulseColor)
-                                .shadow(color: pulseColor.opacity(0.6), radius: 8)
-                        }
-                        .frame(width: min(geo.size.width * 0.6, 340), height: min(geo.size.width * 0.6, 340))
+            VStack(spacing: 28) {
+                HStack(alignment: .top, spacing: 24) {
+                    HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
+                        DiagnosticsGrid(snapshot: vm.telemetry)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(vm.accessibilityLabel)
-                    .accessibilityHint("Double-tap to interact with Jarvis")
+                    .frame(maxWidth: size.width > 820 ? 260 : .infinity)
 
-                    VStack(spacing: 8) {
-                        Text("J.A.R.V.I.S.")
-                            .font(.title).fontWeight(.heavy)
-                            .foregroundStyle(pulseColor)
-                            .shadow(color: pulseColor.opacity(0.4), radius: 4)
+                    VStack(spacing: 24) {
+                        CoreOrb(
+                            time: time,
+                            auraPhase: auraPhase,
+                            orbitPhase: orbitPhase,
+                            glyphs: glyphs,
+                            action: vm.handlePrimaryAction,
+                            pulseColor: pulseColor,
+                            systemImage: vm.primarySystemImage
+                        )
+                        .frame(width: min(size.width * 0.5, 360), height: min(size.width * 0.5, 360))
+                        .accessibilityLabel(vm.accessibilityLabel)
+                        .accessibilityHint("Double-tap to interact with Jarvis")
 
-                        if let headline = vm.statusHeadline {
-                            Text(headline)
-                                .font(.headline)
-                                .foregroundStyle(.cyan.opacity(0.85))
-                                .transition(.opacity)
-                        }
-                    }
-
-                    VStack(spacing: 14) {
-                        AudioWaveform(amplitude: vm.currentAmplitude, state: vm.waveformState)
-                            .frame(height: 72)
-
-                        ConversationView()
+                        StatusStack()
                             .environmentObject(vm)
-                            .frame(maxWidth: 560)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal)
 
-                    Spacer()
-                }
-
-                VStack {
-                    HStack {
-                        Spacer()
-                        Button {
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                                vm.showSettings.toggle()
-                            }
-                        } label: {
-                            Image(systemName: "gearshape.fill")
-                                .foregroundColor(.cyan)
-                                .padding(10)
-                                .background(Color.black.opacity(0.5), in: Circle())
-                        }
-                        .padding()
+                    HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
+                        EnvironmentReadout(environment: vm.telemetry.environment)
                     }
-                    Spacer()
+                    .frame(maxWidth: size.width > 820 ? 260 : .infinity)
                 }
+                .frame(maxWidth: .infinity)
 
-                if vm.showSettings {
-                    SettingsView()
+                HUDPanel(title: "MISSION FEED", subtitle: "LIVE THREAD", icon: "timeline.selection") {
+                    ConversationTimeline()
                         .environmentObject(vm)
-                        .padding()
-                        .transition(.scale.combined(with: .opacity))
                 }
             }
-            .onAppear { initializeParticles(in: geo.size) }
-            .onChange(of: geo.size) { initializeParticles(in: $0) }
-            .onReceive(vm.particleTimer) { _ in
-                updateParticles(in: geo.size)
+            .padding(size.width > 600 ? 32 : 20)
+
+            SettingsAccessButton()
+                .environmentObject(vm)
+
+            if vm.showSettings {
+                SettingsView()
+                    .environmentObject(vm)
+                    .padding()
+                    .transition(.scale.combined(with: .opacity))
             }
-            .alert(isPresented: $vm.showAlert) {
-                Alert(title: Text("Warning"), message: Text(vm.alertMessage), dismissButton: .default(Text("OK")))
+        }
+        .task {
+            withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) {
+                auraPhase = .pi * 2
+            }
+            withAnimation(.linear(duration: 12).repeatForever(autoreverses: false)) {
+                orbitPhase = .pi * 2
             }
         }
     }
 
     private var pulseColor: Color {
-        if vm.isSpeaking { return .red }
-        if vm.isListening { return .green }
-        if vm.isProcessing { return .yellow }
-        return .cyan
+        if vm.isSpeaking { return Color(red: 0.99, green: 0.26, blue: 0.3) }
+        if vm.isListening { return Color(red: 0.34, green: 0.98, blue: 0.78) }
+        if vm.isProcessing { return Color(red: 0.98, green: 0.72, blue: 0.12) }
+        return Color(red: 0.28, green: 0.93, blue: 0.99)
     }
+}
 
-    private struct Particle: Identifiable {
-        let id = UUID()
-        var x: CGFloat
-        var y: CGFloat
-        var size: CGFloat
-        var opacity: Double
-        var vx: CGFloat
-        var vy: CGFloat
-    }
+// MARK: - Background
 
-    private func initializeParticles(in size: CGSize) {
-        particles = (0..<particleCount).map { _ in
-            Particle(
-                x: .random(in: 0...size.width),
-                y: .random(in: 0...size.height),
-                size: .random(in: 2...6),
-                opacity: .random(in: 0.08...0.35),
-                vx: .random(in: -0.4...0.4),
-                vy: .random(in: -0.4...0.4)
+private struct HolographicBackground: View {
+    let stars: [Star]
+    let time: TimeInterval
+
+    var body: some View {
+        Canvas { context, size in
+            let baseGradient = Gradient(colors: [
+                Color.black,
+                Color(red: 0.02, green: 0.1, blue: 0.18),
+                Color(red: 0.01, green: 0.04, blue: 0.12)
+            ])
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .radialGradient(
+                    .init(gradient: baseGradient, center: .center, startRadius: 0, endRadius: max(size.width, size.height)),
+                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.45),
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height)
+                )
             )
-        }
-    }
 
-    private func updateParticles(in size: CGSize) {
-        for index in particles.indices {
-            particles[index].x += particles[index].vx
-            particles[index].y += particles[index].vy
+            for star in stars {
+                let jitter = CGFloat(sin(time * star.speed + star.seed)) * 12 * (1 - star.depth)
+                var position = CGPoint(x: star.position.x * size.width, y: star.position.y * size.height)
+                position.x += jitter
+                position.y += CGFloat(cos(time * star.speed + star.seed)) * 18 * (1 - star.depth)
+                position.x.formTruncatingRemainder(dividingBy: size.width)
+                position.y.formTruncatingRemainder(dividingBy: size.height)
 
-            if particles[index].x < 0 { particles[index].x = size.width }
-            if particles[index].x > size.width { particles[index].x = 0 }
-            if particles[index].y < 0 { particles[index].y = size.height }
-            if particles[index].y > size.height { particles[index].y = 0 }
+                let starSize = star.baseSize * CGFloat(1.1 + sin(time * star.speed + star.seed) * 0.2)
+                let rect = CGRect(origin: CGPoint(x: position.x, y: position.y), size: CGSize(width: starSize, height: starSize))
+                context.fill(Path(ellipseIn: rect), with: .color(Color.cyan.opacity(0.1 + 0.5 * (1 - star.depth))))
+            }
+
+            let sweepCount = 6
+            for index in 0..<sweepCount {
+                let progress = (time / 6 + Double(index) / Double(sweepCount)).truncatingRemainder(dividingBy: 1)
+                let angle = Angle(degrees: progress * 360)
+                var sweepTransform = CGAffineTransform.identity
+                sweepTransform = sweepTransform.translatedBy(x: size.width / 2, y: size.height / 2)
+                sweepTransform = sweepTransform.rotated(by: CGFloat(angle.radians))
+
+                var path = Path()
+                path.move(to: .zero)
+                path.addLine(to: CGPoint(x: size.width * 0.5, y: 0))
+                path.addLine(to: CGPoint(x: size.width * 0.5, y: 2))
+                path.closeSubpath()
+
+                context.fill(path.applying(sweepTransform), with: .linearGradient(
+                    Gradient(colors: [Color.cyan.opacity(0.18), Color.clear]),
+                    startPoint: CGPoint(x: 0, y: 0),
+                    endPoint: CGPoint(x: size.width * 0.5, y: 0)
+                ))
+            }
         }
     }
 }
 
-private struct ConversationView: View {
-    @EnvironmentObject var vm: JarvisViewModel
+// MARK: - Core Orb
+
+private struct CoreOrb: View {
+    let time: TimeInterval
+    let auraPhase: Double
+    let orbitPhase: Double
+    let glyphs: [DataGlyph]
+    let action: () -> Void
+    let pulseColor: Color
+    let systemImage: String
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(colors: [Color.black.opacity(0.8), Color.black.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(
+                        Circle()
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .shadow(color: pulseColor.opacity(0.3), radius: 20, x: 0, y: 10)
+
+                AnimatedAura(time: time, auraPhase: auraPhase, pulseColor: pulseColor)
+
+                ForEach(0..<3, id: \.self) { index in
+                    AnimatedRing(index: index, time: time, pulseColor: pulseColor)
+                }
+
+                GlyphOrbit(time: time, orbitPhase: orbitPhase, glyphs: glyphs, pulseColor: pulseColor)
+
+                Image(systemName: systemImage)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 84, height: 84)
+                    .foregroundStyle(pulseColor)
+                    .shadow(color: pulseColor.opacity(0.9), radius: 16)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct AnimatedRing: View {
+    let index: Int
+    let time: TimeInterval
+    let pulseColor: Color
+
+    private var rotation: Angle {
+        Angle(degrees: Double(index + 1) * sin(time * 0.35 + Double(index)) * 18)
+    }
+
+    var body: some View {
+        Circle()
+            .strokeBorder(
+                AngularGradient(
+                    gradient: Gradient(colors: [pulseColor.opacity(0.7), .clear, pulseColor.opacity(0.4)]),
+                    center: .center
+                ),
+                lineWidth: CGFloat(10 - index * 2)
+            )
+            .scaleEffect(1 + CGFloat(index) * 0.16)
+            .rotationEffect(rotation)
+            .blur(radius: CGFloat(index) * 1.5)
+            .overlay(
+                Circle()
+                    .trim(from: 0.05, to: 0.35)
+                    .stroke(pulseColor.opacity(0.85), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .scaleEffect(1 + CGFloat(index) * 0.2)
+                    .rotationEffect(Angle(degrees: time * Double(index + 1) * 18).normalized)
+            )
+    }
+}
+
+private struct AnimatedAura: View {
+    let time: TimeInterval
+    let auraPhase: Double
+    let pulseColor: Color
+
+    var body: some View {
+        Circle()
+            .fill(pulseColor.opacity(0.15 + 0.1 * sin(time * 1.4)))
+            .scaleEffect(1.25 + 0.08 * CGFloat(sin(time * 1.6 + auraPhase)))
+            .blur(radius: 30)
+            .overlay(
+                Circle()
+                    .stroke(pulseColor.opacity(0.2), lineWidth: 8)
+                    .blur(radius: 12)
+            )
+    }
+}
+
+private struct GlyphOrbit: View {
+    let time: TimeInterval
+    let orbitPhase: Double
+    let glyphs: [DataGlyph]
+    let pulseColor: Color
+
+    var body: some View {
+        ZStack {
+            ForEach(glyphs) { glyph in
+                let angle = Angle(degrees: (Double(glyph.index) / Double(glyphs.count)) * 360 + (time * glyph.speed * 45) + orbitPhase * 30)
+                VStack(spacing: 4) {
+                    Text(glyph.label)
+                        .font(.caption2.smallCaps())
+                        .foregroundStyle(pulseColor.opacity(0.9))
+                    Capsule()
+                        .fill(pulseColor.opacity(0.45))
+                        .frame(width: 2, height: 28)
+                }
+                .padding(6)
+                .background(Color.black.opacity(0.45), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(pulseColor.opacity(0.4), lineWidth: 1)
+                )
+                .offset(x: 0, y: -150)
+                .rotationEffect(angle)
+            }
+        }
+        .overlay(
+            Circle()
+                .stroke(pulseColor.opacity(0.2), style: StrokeStyle(lineWidth: 1.2, dash: [4, 8]))
+                .scaleEffect(1.2)
+        )
+    }
+}
+
+// MARK: - Status & Panels
+
+private struct StatusStack: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("J.A.R.V.I.S.")
+                .font(.system(size: 32, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.cyan)
+                .shadow(color: Color.cyan.opacity(0.5), radius: 10)
+
+            if let headline = vm.statusHeadline {
+                Text(headline.uppercased())
+                    .font(.headline.monospaced())
+                    .foregroundStyle(.cyan.opacity(0.9))
+                    .transition(.opacity)
+            }
+
+            if let intel = vm.proactiveIntel {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: intel.category.systemImage)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(intel.category.accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(intel.title.uppercased())
+                            .font(.caption.smallCaps())
+                            .foregroundStyle(intel.category.accent)
+                        Text(intel.detail)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18)
+                        .stroke(intel.category.accent.opacity(0.35), lineWidth: 1)
+                )
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+    }
+}
+
+private struct HUDPanel<Content: View>: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    @ViewBuilder let content: Content
+
+    init(title: String, subtitle: String, icon: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.subtitle = subtitle
+        self.icon = icon
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundStyle(.cyan)
+                    .imageScale(.large)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.caption.smallCaps())
+                        .foregroundStyle(.secondary)
+                    Text(subtitle)
+                        .font(.headline.monospaced())
+                        .foregroundStyle(.cyan)
+                }
+                Spacer()
+            }
+
+            content
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24)
+                .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
+        )
+    }
+}
+
+private struct DiagnosticsGrid: View {
+    let snapshot: JarvisViewModel.TelemetrySnapshot
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
+            DiagnosticCell(label: "CPU", value: snapshot.cpuUsage, unit: "%")
+            DiagnosticCell(label: "NETWORK", value: snapshot.networkLoad, unit: "%")
+            DiagnosticCell(label: "SYSTEM", value: snapshot.systemIntegrity, unit: "%", accent: .green)
+            DiagnosticCell(label: "LATENCY", value: snapshot.latency * 1000, unit: "ms", accent: .yellow)
+        }
+    }
+}
+
+private struct DiagnosticCell: View {
+    let label: String
+    let value: Double
+    let unit: String
+    var accent: Color = .cyan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.caption2.smallCaps())
+                .foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(value, format: .number.precision(.fractionLength(1)))
+                    .font(.title3.monospacedDigit())
+                    .foregroundStyle(accent)
+                Text(unit)
+                    .font(.footnote)
+                    .foregroundStyle(accent.opacity(0.7))
+            }
+            ProgressView(value: min(max(value / (unit == "ms" ? 200 : 100), 0), 1))
+                .tint(accent)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private struct EnvironmentReadout: View {
+    let environment: JarvisViewModel.EnvironmentSnapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            GaugeRow(label: "ATMOS", value: environment.atmosphericPressure, unit: "kPa")
+            GaugeRow(label: "TEMP", value: environment.temperature, unit: "°C", accent: .orange)
+            GaugeRow(label: "HUMIDITY", value: environment.humidity, unit: "%", accent: .blue)
+            GaugeRow(label: "THREAT", value: environment.threatLevel, unit: "/10", accent: .red)
+        }
+    }
+}
+
+private struct GaugeRow: View {
+    let label: String
+    let value: Double
+    let unit: String
+    var accent: Color = .cyan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(label)
+                    .font(.caption2.smallCaps())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(value, format: .number.precision(.fractionLength(1)))
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(accent)
+                Text(unit)
+                    .font(.footnote)
+                    .foregroundStyle(accent.opacity(0.7))
+            }
+            GeometryReader { proxy in
+                Capsule()
+                    .fill(Color.black.opacity(0.5))
+                    .frame(height: 8)
+                    .overlay(
+                        Capsule()
+                            .fill(LinearGradient(colors: [accent.opacity(0.95), accent.opacity(0.4)], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: proxy.size.width * CGFloat(min(max(value / normalizedDenominator, 0), 1)), height: 8), alignment: .leading
+                    )
+            }
+            .frame(height: 8)
+        }
+    }
+
+    private var normalizedDenominator: Double {
+        switch unit {
+        case "%": return 100
+        case "°C": return 80
+        case "kPa": return 120
+        case "/10": return 10
+        default: return 100
+        }
+    }
+}
+
+private struct ConversationTimeline: View {
+    @EnvironmentObject private var vm: JarvisViewModel
     @State private var manualPrompt: String = ""
     @FocusState private var isPromptFocused: Bool
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 18) {
+            HStack {
+                QuickActions()
+                Spacer()
+                if let latency = vm.lastResponseLatency {
+                    Text("Latency \(latency, format: .number.precision(.fractionLength(2)))s")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 14) {
+                    VStack(spacing: 18) {
                         if vm.conversationEntries.isEmpty {
-                            Text("Awaiting your first directive.")
+                            Text("Awaiting directive feed.")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .center)
                                 .padding(.vertical, 32)
                         } else {
-                            ForEach(vm.conversationEntries) { entry in
-                                ConversationRow(entry: entry)
-                                    .transition(.move(edge: entry.role == .user ? .leading : .trailing).combined(with: .opacity))
+                            ForEach(Array(vm.conversationEntries.enumerated()), id: \.1.id) { _, entry in
+                                TimelineRow(entry: entry)
+                                    .id(entry.id)
                             }
                         }
                     }
-                    .padding(.horizontal, 4)
                 }
                 .onChange(of: vm.conversationEntries.last?.id) { id in
                     guard let id else { return }
-                    withAnimation(.easeInOut(duration: 0.35)) {
+                    withAnimation(.easeInOut(duration: 0.4)) {
                         proxy.scrollTo(id, anchor: .bottom)
                     }
                 }
-                .onAppear {
-                    if let id = vm.conversationEntries.last?.id {
-                        proxy.scrollTo(id, anchor: .bottom)
-                    }
-                }
-            }
-
-            if let latency = vm.lastResponseLatency {
-                Text("Response latency: \(latency, format: .number.precision(.fractionLength(2)))s")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .transition(.opacity)
             }
 
             HStack(spacing: 12) {
-                TextField("Type a directive for Jarvis", text: $manualPrompt, axis: .vertical)
-                    .lineLimit(1...4)
+                TextField("Issue command", text: $manualPrompt, axis: .vertical)
+                    .lineLimit(1...3)
                     .textFieldStyle(.roundedBorder)
                     .disabled(vm.isProcessing)
                     .focused($isPromptFocused)
@@ -216,21 +518,17 @@ private struct ConversationView: View {
                     Image(systemName: "paperplane.fill")
                         .font(.system(size: 18, weight: .semibold))
                         .padding(10)
-                        .background(Capsule().fill(Color.cyan.opacity(canSendPrompt ? 0.35 : 0.12)))
+                        .background(Circle().fill(Color.cyan.opacity(canSendPrompt ? 0.4 : 0.16)))
                 }
-                .buttonStyle(.plain)
                 .disabled(!canSendPrompt)
             }
         }
-        .padding(18)
-        .frame(maxWidth: .infinity)
-        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .padding(20)
+        .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 22)
-                .stroke(Color.cyan.opacity(0.25), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 26)
+                .stroke(Color.cyan.opacity(0.28), lineWidth: 1)
         )
-        .animation(.easeInOut, value: vm.conversationEntries)
-        .animation(.easeInOut, value: vm.lastResponseLatency)
     }
 
     private var canSendPrompt: Bool {
@@ -246,73 +544,156 @@ private struct ConversationView: View {
     }
 }
 
-private struct ConversationRow: View {
+private struct QuickActions: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { vm.requestMissionBrief() } label: {
+                Label("Brief", systemImage: "text.book.closed.fill")
+            }
+            Button { vm.requestThreatHighlights() } label: {
+                Label("Threats", systemImage: "exclamationmark.triangle.fill")
+            }
+            Button { vm.requestSummary() } label: {
+                Label("Summary", systemImage: "list.bullet.rectangle")
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.cyan)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.3), in: Capsule())
+}
+}
+
+private struct TimelineRow: View {
     let entry: ConversationEntry
 
     var body: some View {
-        VStack(alignment: stackAlignment, spacing: 6) {
-            Text(headerTitle)
-                .font(.caption.smallCaps())
-                .foregroundStyle(roleColor.opacity(0.9))
+        HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 10) {
+                Circle()
+                    .fill(roleColor)
+                    .frame(width: 10, height: 10)
+                    .shadow(color: roleColor.opacity(0.6), radius: 4)
+                Rectangle()
+                    .fill(Color.cyan.opacity(0.2))
+                    .frame(width: 2)
+                    .frame(maxHeight: .infinity)
+            }
 
-            Text(entry.text)
-                .font(.body.weight(.medium))
-                .foregroundStyle(roleColor)
-                .frame(maxWidth: .infinity, alignment: frameAlignment)
-                .padding(12)
-                .background(roleColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-            Text(entry.timestamp, style: .time)
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: frameAlignment)
-        }
-        .frame(maxWidth: .infinity, alignment: frameAlignment)
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button {
-                copyToPasteboard(entry.text)
-            } label: {
-                Label("Copy", systemImage: "doc.on.doc")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(headerTitle)
+                        .font(.caption.smallCaps())
+                        .foregroundStyle(roleColor)
+                    Spacer()
+                    Text(entry.timestamp, style: .time)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Text(entry.text)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(14)
+                    .background(roleColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: 20)
+                .stroke(roleColor.opacity(0.25), lineWidth: 1)
+                .padding(.leading, 20)
+        )
+        .padding(.leading, 8)
+        .transition(.move(edge: entry.role == .assistant ? .trailing : .leading).combined(with: .opacity))
     }
 
-    private var stackAlignment: HorizontalAlignment {
+    private var roleColor: Color {
         switch entry.role {
-        case .user: return .leading
-        case .assistant: return .trailing
-        case .system: return .center
-        }
-    }
-
-    private var frameAlignment: Alignment {
-        switch entry.role {
-        case .user: return .leading
-        case .assistant: return .trailing
-        case .system: return .center
+        case .user: return Color(red: 0.7, green: 0.9, blue: 1)
+        case .assistant: return Color(red: 0.28, green: 0.93, blue: 0.99)
+        case .system: return Color.yellow
         }
     }
 
     private var headerTitle: String {
         switch entry.role {
-        case .user: return "You"
+        case .user: return "Commander"
         case .assistant: return "Jarvis"
         case .system: return "System"
         }
     }
+}
 
-    private var roleColor: Color {
-        switch entry.role {
-        case .user: return .white
-        case .assistant: return .cyan
-        case .system: return .yellow
+private struct SettingsAccessButton: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    var body: some View {
+        VStack {
+            HStack {
+                Spacer()
+                Button {
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) {
+                        vm.showSettings.toggle()
+                    }
+                } label: {
+                    Image(systemName: "gearshape.fill")
+                        .foregroundColor(.cyan)
+                        .padding(12)
+                        .background(Color.black.opacity(0.5), in: Circle())
+                        .shadow(color: .cyan.opacity(0.5), radius: 10)
+                }
+            }
+            Spacer()
+        }
+        .padding()
+    }
+}
+
+// MARK: - Support Types
+
+private struct Star: Identifiable {
+    let id = UUID()
+    let position: CGPoint
+    let depth: CGFloat
+    let speed: Double
+    let seed: Double
+    let baseSize: CGFloat
+
+    static func generateField(count: Int) -> [Star] {
+        (0..<count).map { _ in
+            Star(
+                position: CGPoint(x: CGFloat.random(in: 0...1), y: CGFloat.random(in: 0...1)),
+                depth: CGFloat.random(in: 0.2...0.95),
+                speed: Double.random(in: 0.4...1.4),
+                seed: Double.random(in: 0...(.pi * 2)),
+                baseSize: CGFloat.random(in: 0.8...2.8)
+            )
+        }
+    }
+}
+
+private struct DataGlyph: Identifiable {
+    let id = UUID()
+    let index: Int
+    let label: String
+    let speed: Double
+
+    static func generateGlyphs() -> [DataGlyph] {
+        let labels = ["ARC-REACTOR", "PROTOCOL", "SHIELDING", "NETWORK", "VIBRANIUM", "SATLINK", "DIAGNOSTICS", "SUBROUTINE"]
+        return labels.enumerated().map { index, label in
+            DataGlyph(index: index, label: label, speed: Double.random(in: 0.6...1.2))
         }
     }
 
-    private func copyToPasteboard(_ text: String) {
-        #if canImport(UIKit)
-        UIPasteboard.general.string = text
-        #endif
+    var primarySystemImage: String {
+        "waveform"
+    }
+}
+
+private extension Angle {
+    var normalized: Angle {
+        Angle(degrees: degrees.truncatingRemainder(dividingBy: 360))
     }
 }

@@ -4,6 +4,7 @@ import Combine
 import CoreGraphics
 import Foundation
 import Speech
+import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -14,6 +15,133 @@ final class JarvisViewModel: NSObject, ObservableObject {
         let id: String
         let displayName: String
         let locale: Locale
+    }
+
+    enum VoicePersonaPreset: String, CaseIterable, Identifiable {
+        case tactician
+        case confidant
+        case sentinel
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .tactician: return "Tactician"
+            case .confidant: return "Confidant"
+            case .sentinel: return "Sentinel"
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .tactician: return "Measured and precise delivery for mission briefings."
+            case .confidant: return "Warm cadence ideal for operator collaboration."
+            case .sentinel: return "Commanding tone optimized for alert scenarios."
+            }
+        }
+
+        var rate: Double {
+            switch self {
+            case .tactician: return 0.46
+            case .confidant: return 0.5
+            case .sentinel: return 0.42
+            }
+        }
+
+        var pitch: Double {
+            switch self {
+            case .tactician: return 1.05
+            case .confidant: return 1.2
+            case .sentinel: return 0.9
+            }
+        }
+    }
+
+    enum MissionPhase: String, CaseIterable, Identifiable {
+        case standby
+        case listening
+        case analyzing
+        case responding
+
+        var id: String { rawValue }
+
+        var displayTitle: String {
+            switch self {
+            case .standby: return "STANDBY"
+            case .listening: return "LISTENING"
+            case .analyzing: return "ANALYZING"
+            case .responding: return "RESPONDING"
+            }
+        }
+
+        var statusHeadline: String {
+            switch self {
+            case .standby: return "Systems steady"
+            case .listening: return "Awaiting directive"
+            case .analyzing: return "Running diagnostics"
+            case .responding: return "Deploying response"
+            }
+        }
+    }
+
+    struct EnvironmentSnapshot {
+        var atmosphericPressure: Double
+        var temperature: Double
+        var humidity: Double
+        var threatLevel: Double
+
+        var displayTitle: String {
+            if threatLevel > 7 { return "ELEVATED" }
+            if threatLevel > 4 { return "MONITORING" }
+            return "STABLE"
+        }
+    }
+
+    struct TelemetrySnapshot {
+        var cpuUsage: Double
+        var networkLoad: Double
+        var systemIntegrity: Double
+        var latency: Double
+        var environment: EnvironmentSnapshot
+
+        static func baseline() -> TelemetrySnapshot {
+            TelemetrySnapshot(
+                cpuUsage: 18,
+                networkLoad: 12,
+                systemIntegrity: 98,
+                latency: 0.32,
+                environment: EnvironmentSnapshot(atmosphericPressure: 101.3, temperature: 22.4, humidity: 42, threatLevel: 2.0)
+            )
+        }
+    }
+
+    struct ProactiveIntel: Identifiable {
+        enum Category {
+            case mission
+            case system
+            case threat
+
+            var systemImage: String {
+                switch self {
+                case .mission: return "target"
+                case .system: return "cpu"
+                case .threat: return "shield.lefthalf.filled"
+                }
+            }
+
+            var accent: Color {
+                switch self {
+                case .mission: return Color.cyan
+                case .system: return Color.green
+                case .threat: return Color.red
+                }
+            }
+        }
+
+        let id = UUID()
+        let title: String
+        let detail: String
+        let category: Category
     }
 
     private enum PromptSource: Equatable {
@@ -35,6 +163,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     @Published private(set) var accessibilityLabel = "Activate Jarvis"
     @Published private(set) var statusHeadline: String?
+    @Published private(set) var missionPhase: MissionPhase
+    @Published private(set) var telemetry: TelemetrySnapshot
+    @Published private(set) var proactiveIntel: ProactiveIntel?
+    @Published private(set) var activeVoicePreset: VoicePersonaPreset?
 
     @Published private(set) var voiceRate: Double
     @Published private(set) var voicePitch: Double
@@ -45,8 +177,6 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var contextLimit: Int
     @Published private(set) var selectedSpeechLocale: LocaleOption
     @Published private(set) var lastResponseLatency: TimeInterval?
-
-    let particleTimer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
 
     private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
@@ -64,6 +194,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     private var availableLocales: [LocaleOption]
 
     private var transcriptBuffer = ""
+    private var telemetryCancellable: AnyCancellable?
 
     override init() {
         let defaults = UserDefaults.standard
@@ -74,8 +205,24 @@ final class JarvisViewModel: NSObject, ObservableObject {
         let storedVerbose = defaults.object(forKey: UserDefaultsKeys.verbose) as? Bool ?? true
         let storedLimit = defaults.object(forKey: UserDefaultsKeys.conversationLimit) as? Int ?? 6
 
+        missionPhase = .standby
+        telemetry = .baseline()
+        proactiveIntel = nil
+        if let storedPresetRaw = defaults.string(forKey: UserDefaultsKeys.voicePreset),
+           let preset = VoicePersonaPreset(rawValue: storedPresetRaw) {
+            activeVoicePreset = preset
+        } else {
+            activeVoicePreset = nil
+        }
+
         voiceRate = storedRate
         voicePitch = storedPitch
+        if let preset = activeVoicePreset {
+            voiceRate = preset.rate
+            voicePitch = preset.pitch
+            defaults.set(preset.rate, forKey: UserDefaultsKeys.voiceRate)
+            defaults.set(preset.pitch, forKey: UserDefaultsKeys.voicePitch)
+        }
         autoResumeListening = storedAutoResume
         playLaunchChime = storedPlayChime
         verboseStatus = storedVerbose
@@ -102,9 +249,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
         speechSynthesizer.delegate = self
         updateAccessibilityLabel()
         configureObservers()
-        if verboseStatus {
-            statusHeadline = "Systems online"
-        }
+        startAmbientTelemetry()
+        updateMissionPhase(.standby, headlineOverride: verboseStatus ? "Systems online" : nil)
     }
 
     var currentAmplitude: CGFloat {
@@ -159,11 +305,24 @@ final class JarvisViewModel: NSObject, ObservableObject {
     func updateVoiceRate(_ newValue: Double) {
         voiceRate = newValue
         UserDefaults.standard.set(newValue, forKey: UserDefaultsKeys.voiceRate)
+        activeVoicePreset = nil
+        UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.voicePreset)
     }
 
     func updateVoicePitch(_ newValue: Double) {
         voicePitch = newValue
         UserDefaults.standard.set(newValue, forKey: UserDefaultsKeys.voicePitch)
+        activeVoicePreset = nil
+        UserDefaults.standard.removeObject(forKey: UserDefaultsKeys.voicePreset)
+    }
+
+    func applyVoicePreset(_ preset: VoicePersonaPreset) {
+        voiceRate = preset.rate
+        voicePitch = preset.pitch
+        activeVoicePreset = preset
+        UserDefaults.standard.set(preset.rate, forKey: UserDefaultsKeys.voiceRate)
+        UserDefaults.standard.set(preset.pitch, forKey: UserDefaultsKeys.voicePitch)
+        UserDefaults.standard.set(preset.rawValue, forKey: UserDefaultsKeys.voicePreset)
     }
 
     func updateAutoResumeListening(_ newValue: Bool) {
@@ -179,6 +338,11 @@ final class JarvisViewModel: NSObject, ObservableObject {
     func updateVerboseStatus(_ newValue: Bool) {
         verboseStatus = newValue
         UserDefaults.standard.set(newValue, forKey: UserDefaultsKeys.verbose)
+        if newValue {
+            updateMissionPhase(missionPhase)
+        } else {
+            statusHeadline = nil
+        }
     }
 
     func updateConversationLimit(_ newValue: Int) {
@@ -206,6 +370,18 @@ final class JarvisViewModel: NSObject, ObservableObject {
         handlePrompt(prompt, source: .manual)
     }
 
+    func requestMissionBrief() {
+        submitManualPrompt("Provide a tactical mission briefing summarizing objectives and outstanding follow-ups from our current conversation.")
+    }
+
+    func requestThreatHighlights() {
+        submitManualPrompt("Identify any threats, risks, or anomalies mentioned so far and recommend countermeasures.")
+    }
+
+    func requestSummary() {
+        submitManualPrompt("Deliver a succinct debrief of the most recent exchange and outline recommended next actions.")
+    }
+
     func clearConversation() {
         lastUserPrompt = nil
         lastAssistantResponse = nil
@@ -221,7 +397,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             isListening = true
             transcriptBuffer = ""
             micAmplitude = 0
-            updateStatusHeadline(with: "Listening")
+            updateMissionPhase(.listening, headlineOverride: "Listening")
             if playLaunchChime {
                 playChime()
             }
@@ -324,14 +500,14 @@ final class JarvisViewModel: NSObject, ObservableObject {
         micAmplitude = 0
 
         if userInitiated {
-            updateStatusHeadline(with: "Standby")
+            updateMissionPhase(.standby, headlineOverride: "Standby")
         }
     }
 
     private func handlePrompt(_ rawPrompt: String, source: PromptSource) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            updateStatusHeadline(with: "Awaiting directive")
+            updateMissionPhase(.standby, headlineOverride: "Awaiting directive")
             return
         }
 
@@ -341,7 +517,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
         isProcessing = true
         let statusText = source == .manual ? "Processing manual directive" : "Consulting the Stark archives"
-        updateStatusHeadline(with: statusText)
+        updateMissionPhase(.analyzing, headlineOverride: statusText)
 
         Task {
             let start = Date()
@@ -351,7 +527,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
                     self.registerAssistantMessage(reply)
                     self.isProcessing = false
                     self.lastResponseLatency = Date().timeIntervalSince(start)
-                    self.updateStatusHeadline(with: "Response ready")
+                    self.updateMissionPhase(.responding, headlineOverride: "Response ready")
                     self.speak(text: reply)
                 }
             } catch {
@@ -411,6 +587,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         utterance.pitchMultiplier = Float(voicePitch)
         utterance.volume = 1.0
 
+        updateMissionPhase(.responding, headlineOverride: "Responding")
         speechSynthesizer.speak(utterance)
         isSpeaking = true
         startSpeakingAmplitudeUpdates()
@@ -424,7 +601,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             speechSynthesizer.stopSpeaking(at: .immediate)
         }
         isSpeaking = false
-        updateStatusHeadline(with: "Standby")
+        updateMissionPhase(.standby, headlineOverride: "Standby")
     }
 
     private func startSpeakingAmplitudeUpdates() {
@@ -456,6 +633,129 @@ final class JarvisViewModel: NSObject, ObservableObject {
         statusHeadline = text
     }
 
+    private func updateMissionPhase(_ newPhase: MissionPhase, headlineOverride: String? = nil) {
+        missionPhase = newPhase
+        guard verboseStatus else { return }
+        if let override = headlineOverride {
+            statusHeadline = override
+        } else {
+            statusHeadline = newPhase.statusHeadline
+        }
+    }
+
+    private func recalculateMissionPhase() {
+        if isProcessing {
+            updateMissionPhase(.analyzing)
+        } else if isSpeaking {
+            updateMissionPhase(.responding)
+        } else if isListening {
+            updateMissionPhase(.listening)
+        } else {
+            updateMissionPhase(.standby)
+        }
+    }
+
+    private func startAmbientTelemetry() {
+        telemetryCancellable?.cancel()
+        telemetryCancellable = Timer.publish(every: 2.4, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    self.refreshTelemetry()
+                    self.updateProactiveIntel()
+                }
+            }
+    }
+
+    private func refreshTelemetry() {
+        let amplitudeBoost = Double(max(speakAmplitude, micAmplitude)) * 24
+
+        let cpuTarget: Double
+        let networkTarget: Double
+        switch missionPhase {
+        case .standby:
+            cpuTarget = 20
+            networkTarget = 14
+        case .listening:
+            cpuTarget = 36
+            networkTarget = 24
+        case .analyzing:
+            cpuTarget = 66
+            networkTarget = 52
+        case .responding:
+            cpuTarget = 48
+            networkTarget = 32
+        }
+
+        let updatedCpu = clamp((telemetry.cpuUsage * 0.6) + (cpuTarget + Double.random(in: -6...6) + amplitudeBoost) * 0.4, min: 8, max: 98)
+        let updatedNetwork = clamp((telemetry.networkLoad * 0.6) + (networkTarget + Double.random(in: -8...8)) * 0.4, min: 4, max: 100)
+        let integrityDrift = clamp(telemetry.systemIntegrity - Double.random(in: 0...0.6) + (missionPhase == .standby ? 0.3 : -0.4), min: 72, max: 100)
+        let latencyBase = lastResponseLatency ?? telemetry.latency
+        let updatedLatency = clamp((telemetry.latency * 0.5) + (latencyBase * 0.5) + Double.random(in: -0.05...0.05), min: 0.08, max: 0.85)
+
+        var environment = telemetry.environment
+        environment.temperature = clamp(environment.temperature + Double.random(in: -0.4...0.6) + (missionPhase == .responding ? 0.2 : 0), min: 18, max: 32)
+        environment.humidity = clamp(environment.humidity + Double.random(in: -1.5...1.5), min: 25, max: 70)
+        environment.atmosphericPressure = clamp(environment.atmosphericPressure + Double.random(in: -0.6...0.6), min: 98, max: 105)
+        if missionPhase == .analyzing {
+            environment.threatLevel = clamp(environment.threatLevel + Double.random(in: -0.3...0.7), min: 0, max: 10)
+        } else {
+            environment.threatLevel = clamp(environment.threatLevel + Double.random(in: -0.4...0.3) - 0.1, min: 0, max: 10)
+        }
+
+        telemetry = TelemetrySnapshot(
+            cpuUsage: updatedCpu,
+            networkLoad: updatedNetwork,
+            systemIntegrity: integrityDrift,
+            latency: updatedLatency,
+            environment: environment
+        )
+    }
+
+    private func updateProactiveIntel() {
+        let chance = Double.random(in: 0...1)
+        guard chance > 0.25 else {
+            proactiveIntel = nil
+            return
+        }
+
+        switch missionPhase {
+        case .standby:
+            proactiveIntel = ProactiveIntel(
+                title: "System Sweep",
+                detail: "All sub-systems nominal. Ready to route power to new directives.",
+                category: .system
+            )
+        case .listening:
+            proactiveIntel = ProactiveIntel(
+                title: "Listening Channel",
+                detail: "Input gain calibrated to \(selectedSpeechLocale.displayName). Background noise filters at 92% efficiency.",
+                category: .mission
+            )
+        case .analyzing:
+            proactiveIntel = ProactiveIntel(
+                title: "Data Forge",
+                detail: "Cross-referencing Stark archives with \(contextLimit) turn memory for optimal response synthesis.",
+                category: .mission
+            )
+        case .responding:
+            proactiveIntel = ProactiveIntel(
+                title: "Response Channel",
+                detail: "Modulating speech with rate \(voiceRate, format: .number.precision(.fractionLength(2))) and pitch \(voicePitch, format: .number.precision(.fractionLength(2))).",
+                category: .system
+            )
+        }
+    }
+
+    private func clamp(_ value: Double, min lower: Double, max upper: Double) -> Double {
+        Swift.min(Swift.max(value, lower), upper)
+    }
+
+    deinit {
+        telemetryCancellable?.cancel()
+    }
+
     private func present(error: Error) {
         if let jarvisError = error as? JarvisError {
             alertMessage = jarvisError.errorDescription ?? jarvisError.localizedDescription
@@ -465,14 +765,17 @@ final class JarvisViewModel: NSObject, ObservableObject {
             alertMessage = error.localizedDescription
         }
         showAlert = true
-        updateStatusHeadline(with: "Standby")
+        updateMissionPhase(.standby, headlineOverride: "Standby")
     }
 
     private func configureObservers() {
         $isListening
             .dropFirst()
             .sink { [weak self] _ in
-                Task { @MainActor in self?.updateAccessibilityLabel() }
+                Task { @MainActor in
+                    self?.updateAccessibilityLabel()
+                    self?.recalculateMissionPhase()
+                }
             }
             .store(in: &cancellables)
 
@@ -481,6 +784,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             .sink { [weak self] newValue in
                 Task { @MainActor in
                     self?.updateAccessibilityLabel()
+                    self?.recalculateMissionPhase()
                     if newValue == false, self?.autoResumeListening == true {
                         self?.handleAutoResume()
                     }
@@ -491,7 +795,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
         $isProcessing
             .dropFirst()
             .sink { [weak self] _ in
-                Task { @MainActor in self?.updateAccessibilityLabel() }
+                Task { @MainActor in
+                    self?.updateAccessibilityLabel()
+                    self?.recalculateMissionPhase()
+                }
             }
             .store(in: &cancellables)
 
@@ -556,7 +863,7 @@ extension JarvisViewModel: AVSpeechSynthesizerDelegate {
         amplitudeTimer = nil
         speakAmplitude = 0
         isSpeaking = false
-        updateStatusHeadline(with: autoResumeListening ? "Awaiting directive" : "Standby")
+        updateMissionPhase(autoResumeListening ? .listening : .standby, headlineOverride: autoResumeListening ? "Awaiting directive" : "Standby")
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
@@ -564,7 +871,7 @@ extension JarvisViewModel: AVSpeechSynthesizerDelegate {
         amplitudeTimer = nil
         speakAmplitude = 0
         isSpeaking = false
-        updateStatusHeadline(with: "Standby")
+        updateMissionPhase(.standby, headlineOverride: "Standby")
     }
 }
 

@@ -10,4 +10,5 @@ enum UserDefaultsKeys {
     static let localeIdentifier = "JarvisSpeechLocaleIdentifier"
     static let conversationHistory = "JarvisConversationHistory"
     static let conversationLimit = "JarvisConversationLimit"
+    static let voicePreset = "JarvisVoicePreset"
 }
