@@ -8,17 +8,20 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
+        ZStack {
+            JarvisHUD()
+                .environmentObject(vm)
         }
-        .padding()
+        .ignoresSafeArea()
+        .preferredColorScheme(.dark)
+        .background(Color.black)
     }
 }
 
 #Preview {
     ContentView()
+        .environmentObject(JarvisViewModel())
 }
