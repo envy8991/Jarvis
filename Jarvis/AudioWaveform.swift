@@ -16,7 +16,7 @@ struct AudioWaveform: View {
         GeometryReader { proxy in
             let barWidth = max(proxy.size.width / CGFloat(barCount * 2), 4)
             HStack(alignment: .center, spacing: barWidth / 2) {
-                ForEach(0..<barCount) { index in
+                ForEach(0..<barCount, id: \.self) { index in
                     Capsule(style: .continuous)
                         .fill(gradient(for: index))
                         .frame(width: barWidth, height: barHeight(for: index, in: proxy.size.height))
