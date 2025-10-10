@@ -442,7 +442,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             mode: .voiceChat,
             options: [.allowBluetoothHFP, .defaultToSpeaker, .duckOthers]
         )
-        try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+        try audioSession.setActive(true, options: [.notifyOthersOnDeactivation])
 
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
@@ -462,7 +462,13 @@ final class JarvisViewModel: NSObject, ObservableObject {
         }
 
         audioEngine.prepare()
-        try audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            cleanupRecognitionResources()
+            deactivateAudioSession()
+            throw error
+        }
 
         recognitionTask = speechRecognizer?.recognitionTask(with: request, resultHandler: { [weak self] result, error in
             guard let self else { return }
@@ -491,21 +497,29 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func stopListening(userInitiated: Bool) {
-        if audioEngine.isRunning {
-            audioEngine.stop()
-            audioEngine.inputNode.removeTap(onBus: 0)
-        }
-        recognitionRequest?.endAudio()
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        recognitionRequest = nil
-
+        cleanupRecognitionResources()
+        deactivateAudioSession()
         isListening = false
         micAmplitude = 0
 
         if userInitiated {
             updateMissionPhase(.standby, headlineOverride: "Standby")
         }
+    }
+
+    private func cleanupRecognitionResources() {
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+    }
+
+    private func deactivateAudioSession() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     private func handlePrompt(_ rawPrompt: String, source: PromptSource) {
@@ -761,6 +775,12 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     deinit {
+        amplitudeTimer?.invalidate()
+        cleanupRecognitionResources()
+        deactivateAudioSession()
+        if speechSynthesizer.isSpeaking {
+            speechSynthesizer.stopSpeaking(at: .immediate)
+        }
         telemetryCancellable?.cancel()
     }
 

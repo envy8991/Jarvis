@@ -1,6 +1,6 @@
 import Foundation
 
-struct GeminiService {
+struct GeminiService: Sendable {
     struct Message {
         enum Role {
             case user
@@ -12,7 +12,7 @@ struct GeminiService {
         let text: String
     }
 
-    var apiKeyProvider: () -> String?
+    var apiKeyProvider: @Sendable () -> String?
     var urlSession: URLSession = .shared
     private let requestTimeout: TimeInterval = 30
     private let retryDelays: [UInt64] = [0, 400_000_000, 800_000_000]
