@@ -1,4 +1,6 @@
 import SwiftUI
+import AVFoundation
+import Speech
 
 struct JarvisHUD: View {
     @EnvironmentObject private var vm: JarvisViewModel
@@ -20,6 +22,8 @@ struct JarvisHUD: View {
     private func render(for size: CGSize, time: TimeInterval) -> some View {
         let isCompact = size.width < 700
         let orbSize = orbDimension(for: size.width, isCompact: isCompact)
+        let systemSubtitle = vm.systemStatusDescriptor.uppercased()
+        let conversationSubtitle = conversationStatusSubtitle.uppercased()
 
         ZStack {
             HolographicBackground(stars: starfield, time: time)
@@ -29,8 +33,9 @@ struct JarvisHUD: View {
                 Group {
                     if isCompact {
                         VStack(spacing: 20) {
-                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
-                                DiagnosticsGrid(snapshot: vm.telemetry)
+                            HUDPanel(title: "SYSTEM STATUS", subtitle: systemSubtitle, icon: "dial.max.fill") {
+                                SystemStatusGrid()
+                                    .environmentObject(vm)
                             }
 
                             VStack(spacing: 20) {
@@ -52,15 +57,17 @@ struct JarvisHUD: View {
                                     .frame(maxWidth: .infinity)
                             }
 
-                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
-                                EnvironmentReadout(environment: vm.telemetry.environment)
+                            HUDPanel(title: "CONVERSATION METRICS", subtitle: conversationSubtitle, icon: "text.bubble.fill") {
+                                ConversationMetricsPanel()
+                                    .environmentObject(vm)
                             }
                         }
                         .frame(maxWidth: .infinity)
                     } else {
                         HStack(alignment: .top, spacing: 24) {
-                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
-                                DiagnosticsGrid(snapshot: vm.telemetry)
+                            HUDPanel(title: "SYSTEM STATUS", subtitle: systemSubtitle, icon: "dial.max.fill") {
+                                SystemStatusGrid()
+                                    .environmentObject(vm)
                             }
                             .frame(maxWidth: size.width > 820 ? 260 : .infinity)
 
@@ -83,8 +90,9 @@ struct JarvisHUD: View {
                                     .frame(maxWidth: .infinity)
                             }
 
-                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
-                                EnvironmentReadout(environment: vm.telemetry.environment)
+                            HUDPanel(title: "CONVERSATION METRICS", subtitle: conversationSubtitle, icon: "text.bubble.fill") {
+                                ConversationMetricsPanel()
+                                    .environmentObject(vm)
                             }
                             .frame(maxWidth: size.width > 820 ? 260 : .infinity)
                         }
@@ -117,6 +125,12 @@ struct JarvisHUD: View {
                 orbitPhase = .pi * 2
             }
         }
+    }
+
+    private var conversationStatusSubtitle: String {
+        if vm.isProcessing { return "Processing" }
+        if vm.conversationEntries.isEmpty { return "Awaiting input" }
+        return "\(vm.conversationEntries.count) of \(vm.contextLimit) context"
     }
 
     private var pulseColor: Color {
@@ -348,30 +362,49 @@ private struct StatusStack: View {
                     .transition(.opacity)
             }
 
-            if let intel = vm.proactiveIntel {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: intel.category.systemImage)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(intel.category.accent)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(intel.title.uppercased())
-                            .font(.caption.smallCaps())
-                            .foregroundStyle(intel.category.accent)
-                        Text(intel.detail)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(14)
-                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18)
-                        .stroke(intel.category.accent.opacity(0.35), lineWidth: 1)
-                )
-                .transition(.move(edge: .top).combined(with: .opacity))
+            Text(vm.systemStatusDescriptor.uppercased())
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+
+            if let directive = vm.lastUserPrompt, !directive.isEmpty {
+                StatusInfoRow(icon: "person.fill", title: "Last Directive", detail: directive)
+            }
+
+            if let response = vm.lastAssistantResponse, !response.isEmpty {
+                StatusInfoRow(icon: "sparkles", title: "Latest Response", detail: response)
             }
         }
+    }
+}
+
+private struct StatusInfoRow: View {
+    let icon: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.cyan)
+                .padding(6)
+                .background(Color.black.opacity(0.3), in: Circle())
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.uppercased())
+                    .font(.caption2.smallCaps())
+                    .foregroundStyle(.secondary)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -417,42 +450,66 @@ private struct HUDPanel<Content: View>: View {
     }
 }
 
-private struct DiagnosticsGrid: View {
-    let snapshot: JarvisViewModel.TelemetrySnapshot
+private struct SystemStatusGrid: View {
+    @EnvironmentObject private var vm: JarvisViewModel
+
+    private let columns = [GridItem(.flexible()), GridItem(.flexible())]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-            DiagnosticCell(label: "CPU", value: snapshot.cpuUsage, unit: "%")
-            DiagnosticCell(label: "NETWORK", value: snapshot.networkLoad, unit: "%")
-            DiagnosticCell(label: "SYSTEM", value: snapshot.systemIntegrity, unit: "%", accent: .green)
-            DiagnosticCell(label: "LATENCY", value: snapshot.latency * 1000, unit: "ms", accent: .yellow)
+        LazyVGrid(columns: columns, spacing: 14) {
+            StatusMetricCell(
+                label: "Speech Access",
+                value: vm.speechAuthorizationStatus.jarvisDisplay,
+                icon: "waveform",
+                accent: vm.speechAuthorizationStatus.jarvisColor
+            )
+            StatusMetricCell(
+                label: "Mic Access",
+                value: vm.microphonePermissionStatus.jarvisDisplay,
+                icon: "mic.fill",
+                accent: vm.microphonePermissionStatus.jarvisColor
+            )
+            StatusMetricCell(
+                label: "API Key",
+                value: vm.apiKeyConfigured ? "Configured" : "Missing",
+                icon: "key.fill",
+                accent: vm.apiKeyConfigured ? Color.green : Color.orange
+            )
+            StatusMetricCell(
+                label: "Speech Engine",
+                value: vm.speechRecognizerAvailable ? "Available" : "Unavailable",
+                icon: "cpu",
+                accent: vm.speechRecognizerAvailable ? Color.cyan : Color.red
+            )
         }
     }
 }
 
-private struct DiagnosticCell: View {
+private struct StatusMetricCell: View {
     let label: String
-    let value: Double
-    let unit: String
-    var accent: Color = .cyan
+    let value: String
+    let icon: String
+    var accent: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.caption2.smallCaps())
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value, format: .number.precision(.fractionLength(1)))
-                    .font(.title3.monospacedDigit())
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(accent)
-                Text(unit)
-                    .font(.footnote)
-                    .foregroundStyle(accent.opacity(0.7))
+                Text(label.uppercased())
+                    .font(.caption2.smallCaps())
+                    .foregroundStyle(.secondary)
             }
-            ProgressView(value: min(max(value / (unit == "ms" ? 200 : 100), 0), 1))
-                .tint(accent)
+
+            Text(value)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(accent)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
@@ -477,60 +534,118 @@ private extension JarvisViewModel {
     }
 }
 
-private struct EnvironmentReadout: View {
-    let environment: JarvisViewModel.EnvironmentSnapshot
+private struct ConversationMetricsPanel: View {
+    @EnvironmentObject private var vm: JarvisViewModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            GaugeRow(label: "ATMOS", value: environment.atmosphericPressure, unit: "kPa")
-            GaugeRow(label: "TEMP", value: environment.temperature, unit: "°C", accent: .orange)
-            GaugeRow(label: "HUMIDITY", value: environment.humidity, unit: "%", accent: .blue)
-            GaugeRow(label: "THREAT", value: environment.threatLevel, unit: "/10", accent: .red)
+        VStack(alignment: .leading, spacing: 12) {
+            InsightRow(
+                icon: "person.badge.clock.fill",
+                title: "Last Directive",
+                detail: {
+                    if let directive = vm.lastUserPrompt, !directive.isEmpty {
+                        return directive
+                    }
+                    return "None recorded"
+                }()
+            )
+            InsightRow(
+                icon: "sparkles",
+                title: "Latest Response",
+                detail: {
+                    if let response = vm.lastAssistantResponse, !response.isEmpty {
+                        return response
+                    }
+                    return "Awaiting output"
+                }()
+            )
+            InsightRow(
+                icon: "bolt.horizontal.circle.fill",
+                title: "Task Queue",
+                detail: vm.isProcessing ? "1 task in flight" : "Idle"
+            )
+            InsightRow(
+                icon: "memorychip",
+                title: "Context Usage",
+                detail: "\(vm.conversationEntries.count) of \(vm.contextLimit) entries retained"
+            )
+            InsightRow(
+                icon: "waveform.path.ecg",
+                title: "Last Latency",
+                detail: vm.lastResponseLatency.map { "\($0, format: .number.precision(.fractionLength(2))) seconds" } ?? "Awaiting first response"
+            )
         }
     }
 }
 
-private struct GaugeRow: View {
-    let label: String
-    let value: Double
-    let unit: String
-    var accent: Color = .cyan
+private struct InsightRow: View {
+    let icon: String
+    let title: String
+    let detail: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(label)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.cyan)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.uppercased())
                     .font(.caption2.smallCaps())
                     .foregroundStyle(.secondary)
-                Spacer()
-                Text(value, format: .number.precision(.fractionLength(1)))
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(accent)
-                Text(unit)
+                Text(detail)
                     .font(.footnote)
-                    .foregroundStyle(accent.opacity(0.7))
+                    .foregroundStyle(.white)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            GeometryReader { proxy in
-                Capsule()
-                    .fill(Color.black.opacity(0.5))
-                    .frame(height: 8)
-                    .overlay(
-                        Capsule()
-                            .fill(LinearGradient(colors: [accent.opacity(0.95), accent.opacity(0.4)], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: proxy.size.width * CGFloat(min(max(value / normalizedDenominator, 0), 1)), height: 8), alignment: .leading
-                    )
-            }
-            .frame(height: 8)
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+private extension SFSpeechRecognizerAuthorizationStatus {
+    var jarvisDisplay: String {
+        switch self {
+        case .authorized: return "Authorized"
+        case .denied: return "Denied"
+        case .restricted: return "Restricted"
+        case .notDetermined: return "Pending"
+        @unknown default: return "Unknown"
         }
     }
 
-    private var normalizedDenominator: Double {
-        switch unit {
-        case "%": return 100
-        case "°C": return 80
-        case "kPa": return 120
-        case "/10": return 10
-        default: return 100
+    var jarvisColor: Color {
+        switch self {
+        case .authorized: return .green
+        case .denied: return .red
+        case .restricted: return .orange
+        case .notDetermined: return .yellow
+        @unknown default: return .gray
+        }
+    }
+}
+
+private extension AVAudioSession.RecordPermission {
+    var jarvisDisplay: String {
+        switch self {
+        case .granted: return "Granted"
+        case .denied: return "Denied"
+        case .undetermined: return "Pending"
+        @unknown default: return "Unknown"
+        }
+    }
+
+    var jarvisColor: Color {
+        switch self {
+        case .granted: return .green
+        case .denied: return .red
+        case .undetermined: return .yellow
+        @unknown default: return .gray
         }
     }
 }
