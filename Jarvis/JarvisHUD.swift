@@ -106,7 +106,7 @@ private struct HolographicBackground: View {
             context.fill(
                 Path(CGRect(origin: .zero, size: size)),
                 with: .radialGradient(
-                    .init(gradient: baseGradient, center: .center, startRadius: 0, endRadius: max(size.width, size.height)),
+                    baseGradient,
                     center: CGPoint(x: size.width * 0.5, y: size.height * 0.45),
                     startRadius: 0,
                     endRadius: max(size.width, size.height)

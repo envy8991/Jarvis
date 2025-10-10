@@ -235,6 +235,12 @@ final class JarvisViewModel: NSObject, ObservableObject {
         speechRecognizer = SFSpeechRecognizer(locale: resolvedLocale.locale)
 
         conversationEntries = conversationStore.load()
+
+        let apiKeyKey = UserDefaultsKeys.apiKey
+        geminiService = GeminiService(apiKeyProvider: { UserDefaults.standard.string(forKey: apiKeyKey) })
+
+        super.init()
+
         trimConversationIfNeeded()
         if let lastUser = conversationEntries.last(where: { $0.role == .user }) {
             lastUserPrompt = lastUser.text
@@ -243,9 +249,6 @@ final class JarvisViewModel: NSObject, ObservableObject {
             lastAssistantResponse = lastAssistant.text
         }
 
-        geminiService = GeminiService(apiKeyProvider: { UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) })
-
-        super.init()
         speechSynthesizer.delegate = self
         updateAccessibilityLabel()
         configureObservers()
@@ -885,7 +888,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 }
 
-@MainActor extension JarvisViewModel: AVSpeechSynthesizerDelegate {
+@MainActor
+@preconcurrency extension JarvisViewModel: AVSpeechSynthesizerDelegate {
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         amplitudeTimer?.invalidate()
         amplitudeTimer = nil
