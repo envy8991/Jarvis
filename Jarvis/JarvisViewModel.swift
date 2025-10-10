@@ -777,7 +777,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         Swift.min(Swift.max(value, lower), upper)
     }
 
-    deinit {
+    @MainActor deinit {
         amplitudeTimer?.invalidate()
         cleanupRecognitionResources()
         deactivateAudioSession()
@@ -889,8 +889,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
 }
 
 @MainActor
-@preconcurrency extension JarvisViewModel: AVSpeechSynthesizerDelegate {
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+private extension JarvisViewModel {
+    func handleSpeechSynthesizerDidFinish() {
         amplitudeTimer?.invalidate()
         amplitudeTimer = nil
         speakAmplitude = 0
@@ -898,12 +898,26 @@ final class JarvisViewModel: NSObject, ObservableObject {
         updateMissionPhase(autoResumeListening ? .listening : .standby, headlineOverride: autoResumeListening ? "Awaiting directive" : "Standby")
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    func handleSpeechSynthesizerDidCancel() {
         amplitudeTimer?.invalidate()
         amplitudeTimer = nil
         speakAmplitude = 0
         isSpeaking = false
         updateMissionPhase(.standby, headlineOverride: "Standby")
+    }
+}
+
+extension JarvisViewModel: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.handleSpeechSynthesizerDidFinish()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.handleSpeechSynthesizerDidCancel()
+        }
     }
 }
 
