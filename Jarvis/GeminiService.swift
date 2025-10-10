@@ -1,9 +1,23 @@
 import Foundation
 
 struct GeminiService {
-    var apiKeyProvider: () -> String?
+    struct Message {
+        enum Role {
+            case user
+            case model
+            case system
+        }
 
-    func generateResponse(for prompt: String) async throws -> String {
+        let role: Role
+        let text: String
+    }
+
+    var apiKeyProvider: () -> String?
+    var urlSession: URLSession = .shared
+    private let requestTimeout: TimeInterval = 30
+    private let retryDelays: [UInt64] = [0, 400_000_000, 800_000_000]
+
+    func generateResponse(for prompt: String, history: [Message], systemPrompt: String?) async throws -> String {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw JarvisError.emptyResponse
@@ -13,36 +27,106 @@ struct GeminiService {
             throw JarvisError.missingAPIKey
         }
 
-        var components = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent")
-        components?.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-
-        guard let url = components?.url else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=\(apiKey)") else {
             throw URLError(.badURL)
         }
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload = try buildPayload(prompt: trimmed, history: history, systemPrompt: systemPrompt)
+        var lastError: Error?
 
-        let payload = GeminiRequest(contents: [GeminiContent(parts: [GeminiPart(text: trimmed)])])
-        request.httpBody = try JSONEncoder().encode(payload)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse, 200..<300 ~= httpResponse.statusCode else {
-            if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 401 {
-                throw JarvisError.missingAPIKey
+        for (attempt, delay) in retryDelays.enumerated() {
+            if delay > 0 {
+                try? await Task.sleep(nanoseconds: delay)
             }
-            throw URLError(.badServerResponse)
+
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = requestTimeout
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = payload
+
+            do {
+                let (data, response) = try await urlSession.data(for: request)
+                return try parseResponse(data: data, response: response)
+            } catch {
+                lastError = mapError(error)
+                if attempt == retryDelays.count - 1 {
+                    throw lastError ?? error
+                }
+            }
         }
 
-        let decoded = try JSONDecoder().decode(GeminiResponse.self, from: data)
+        throw lastError ?? JarvisError.networkFailure(reason: "Unknown error")
+    }
 
-        guard let text = decoded.candidates?.compactMap({ $0.content?.parts?.compactMap { $0.text }.joined(separator: "\n") }).first(where: { !$0.isEmpty }) else {
-            throw JarvisError.emptyResponse
+    private func buildPayload(prompt: String, history: [Message], systemPrompt: String?) throws -> Data {
+        var contents: [GeminiContent] = history.map { message in
+            let role: String
+            switch message.role {
+            case .user: role = "user"
+            case .model: role = "model"
+            case .system: role = "user"
+            }
+            return GeminiContent(role: role, parts: [GeminiPart(text: message.text)])
         }
 
-        return text
+        if let systemPrompt, !systemPrompt.isEmpty {
+            let instructionPart = GeminiPart(text: "Instruction: \(systemPrompt)")
+            contents.insert(GeminiContent(role: "user", parts: [instructionPart]), at: 0)
+        }
+
+        contents.append(GeminiContent(role: "user", parts: [GeminiPart(text: prompt)]))
+
+        let payload = GeminiRequest(contents: contents)
+        return try JSONEncoder().encode(payload)
+    }
+
+    private func parseResponse(data: Data, response: URLResponse) throws -> String {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw JarvisError.networkFailure(reason: "Invalid response")
+        }
+
+        switch httpResponse.statusCode {
+        case 200..<300:
+            break
+        case 401:
+            throw JarvisError.missingAPIKey
+        case 408:
+            throw JarvisError.requestTimeout
+        case 429:
+            throw JarvisError.serviceRateLimited
+        default:
+            throw JarvisError.networkFailure(reason: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode))
+        }
+
+        do {
+            let decoded = try JSONDecoder().decode(GeminiResponse.self, from: data)
+            if let text = decoded.candidates?
+                .compactMap({ $0.content?.parts?.compactMap { $0.text }.joined(separator: "\n") })
+                .first(where: { !$0.isEmpty }) {
+                return text
+            } else {
+                throw JarvisError.emptyResponse
+            }
+        } catch is DecodingError {
+            throw JarvisError.decodingFailure
+        } catch {
+            throw error
+        }
+    }
+
+    private func mapError(_ error: Error) -> Error {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut:
+                return JarvisError.requestTimeout
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost:
+                return JarvisError.networkFailure(reason: "Check your connection.")
+            default:
+                return urlError
+            }
+        }
+        return error
     }
 }
 

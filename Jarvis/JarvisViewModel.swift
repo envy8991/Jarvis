@@ -4,9 +4,23 @@ import Combine
 import CoreGraphics
 import Foundation
 import Speech
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @MainActor
 final class JarvisViewModel: NSObject, ObservableObject {
+    struct LocaleOption: Identifiable, Equatable, Hashable {
+        let id: String
+        let displayName: String
+        let locale: Locale
+    }
+
+    private enum PromptSource: Equatable {
+        case voice
+        case manual
+    }
+
     @Published private(set) var isListening = false
     @Published private(set) var isSpeaking = false
     @Published private(set) var isProcessing = false
@@ -27,10 +41,14 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var autoResumeListening: Bool
     @Published private(set) var playLaunchChime: Bool
     @Published private(set) var verboseStatus: Bool
+    @Published private(set) var conversationEntries: [ConversationEntry]
+    @Published private(set) var contextLimit: Int
+    @Published private(set) var selectedSpeechLocale: LocaleOption
+    @Published private(set) var lastResponseLatency: TimeInterval?
 
     let particleTimer = Timer.publish(every: 0.05, on: .main, in: .common).autoconnect()
 
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -39,6 +57,11 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var amplitudeTimer: Timer?
+
+    private let conversationStore = ConversationStore()
+    private let systemPrompt = "You are J.A.R.V.I.S., a precise and proactive AI assistant. Respond succinctly, offer next steps unprompted, and maintain a professional yet warm tone."
+    private let maxContextLimit = 12
+    private var availableLocales: [LocaleOption]
 
     private var transcriptBuffer = ""
 
@@ -49,12 +72,29 @@ final class JarvisViewModel: NSObject, ObservableObject {
         let storedAutoResume = defaults.object(forKey: UserDefaultsKeys.autoResume) as? Bool ?? true
         let storedPlayChime = defaults.object(forKey: UserDefaultsKeys.playChime) as? Bool ?? true
         let storedVerbose = defaults.object(forKey: UserDefaultsKeys.verbose) as? Bool ?? true
+        let storedLimit = defaults.object(forKey: UserDefaultsKeys.conversationLimit) as? Int ?? 6
 
         voiceRate = storedRate
         voicePitch = storedPitch
         autoResumeListening = storedAutoResume
         playLaunchChime = storedPlayChime
         verboseStatus = storedVerbose
+        contextLimit = max(2, min(storedLimit, maxContextLimit))
+
+        let storedLocaleIdentifier = defaults.string(forKey: UserDefaultsKeys.localeIdentifier) ?? Locale.current.identifier
+        availableLocales = JarvisViewModel.buildLocaleOptions()
+        let resolvedLocale = availableLocales.first(where: { $0.id == storedLocaleIdentifier }) ?? JarvisViewModel.resolveDefaultLocale(from: availableLocales)
+        selectedSpeechLocale = resolvedLocale
+        speechRecognizer = SFSpeechRecognizer(locale: resolvedLocale.locale)
+
+        conversationEntries = conversationStore.load()
+        trimConversationIfNeeded()
+        if let lastUser = conversationEntries.last(where: { $0.role == .user }) {
+            lastUserPrompt = lastUser.text
+        }
+        if let lastAssistant = conversationEntries.last(where: { $0.role == .assistant }) {
+            lastAssistantResponse = lastAssistant.text
+        }
 
         geminiService = GeminiService(apiKeyProvider: { UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) })
 
@@ -84,6 +124,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
         if isSpeaking { return "waveform" }
         if isListening { return "mic.fill" }
         return "bolt.horizontal"
+    }
+
+    var availableSpeechLocales: [LocaleOption] {
+        availableLocales
     }
 
     func handlePrimaryAction() {
@@ -137,9 +181,37 @@ final class JarvisViewModel: NSObject, ObservableObject {
         UserDefaults.standard.set(newValue, forKey: UserDefaultsKeys.verbose)
     }
 
+    func updateConversationLimit(_ newValue: Int) {
+        let clamped = max(2, min(newValue, maxContextLimit))
+        contextLimit = clamped
+        UserDefaults.standard.set(clamped, forKey: UserDefaultsKeys.conversationLimit)
+        trimConversationIfNeeded()
+    }
+
+    func updateSpeechLocale(to option: LocaleOption) {
+        guard option != selectedSpeechLocale else { return }
+        if isListening {
+            stopListening(userInitiated: true)
+        }
+        selectedSpeechLocale = option
+        UserDefaults.standard.set(option.id, forKey: UserDefaultsKeys.localeIdentifier)
+        speechRecognizer = SFSpeechRecognizer(locale: option.locale)
+        if speechRecognizer == nil {
+            present(error: JarvisError.speechUnavailable)
+        }
+    }
+
+    func submitManualPrompt(_ prompt: String) {
+        stopListening(userInitiated: true)
+        handlePrompt(prompt, source: .manual)
+    }
+
     func clearConversation() {
         lastUserPrompt = nil
         lastAssistantResponse = nil
+        conversationEntries.removeAll()
+        lastResponseLatency = nil
+        conversationStore.clear()
     }
 
     private func beginListening() async {
@@ -192,8 +264,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
         try audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetooth, .defaultToSpeaker, .duckOthers])
         try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
 
-        recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
-        recognitionRequest?.shouldReportPartialResults = true
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        recognitionRequest = request
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
@@ -203,14 +277,14 @@ final class JarvisViewModel: NSObject, ObservableObject {
             self.recognitionRequest?.append(buffer)
             let amplitude = buffer.jarvisNormalizedPower
             Task { @MainActor in
-                self.micAmplitude = amplitude
+                self.updateMicAmplitude(with: amplitude)
             }
         }
 
         audioEngine.prepare()
         try audioEngine.start()
 
-        recognitionTask = speechRecognizer?.recognitionTask(with: recognitionRequest!, resultHandler: { [weak self] result, error in
+        recognitionTask = speechRecognizer?.recognitionTask(with: request, resultHandler: { [weak self] result, error in
             guard let self else { return }
 
             if let result {
@@ -221,7 +295,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
                 if result.isFinal {
                     self.stopListening(userInitiated: false)
-                    self.processTranscript(self.transcriptBuffer)
+                    self.handlePrompt(self.transcriptBuffer, source: .voice)
                 }
             }
 
@@ -229,6 +303,11 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 self.stopListening(userInitiated: false)
             }
         })
+    }
+
+    private func updateMicAmplitude(with newValue: CGFloat) {
+        let clamped = max(0, min(1, newValue))
+        micAmplitude = micAmplitude * 0.75 + clamped * 0.25
     }
 
     private func stopListening(userInitiated: Bool) {
@@ -249,31 +328,76 @@ final class JarvisViewModel: NSObject, ObservableObject {
         }
     }
 
-    private func processTranscript(_ transcript: String) {
-        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func handlePrompt(_ rawPrompt: String, source: PromptSource) {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             updateStatusHeadline(with: "Awaiting directive")
             return
         }
 
+        stopSpeaking()
+        let history = conversationContext()
+        registerUserMessage(trimmed)
+
         isProcessing = true
-        updateStatusHeadline(with: "Consulting the Stark archives")
+        let statusText = source == .manual ? "Processing manual directive" : "Consulting the Stark archives"
+        updateStatusHeadline(with: statusText)
 
         Task {
+            let start = Date()
             do {
-                let reply = try await geminiService.generateResponse(for: trimmed)
+                let reply = try await geminiService.generateResponse(for: trimmed, history: history, systemPrompt: systemPrompt)
                 await MainActor.run {
-                    self.lastAssistantResponse = reply
+                    self.registerAssistantMessage(reply)
                     self.isProcessing = false
+                    self.lastResponseLatency = Date().timeIntervalSince(start)
                     self.updateStatusHeadline(with: "Response ready")
                     self.speak(text: reply)
                 }
             } catch {
                 await MainActor.run {
                     self.isProcessing = false
+                    self.lastResponseLatency = nil
                     self.present(error: error)
                 }
             }
+        }
+    }
+
+    private func conversationContext() -> [GeminiService.Message] {
+        let relevantEntries = conversationEntries.suffix(contextLimit * 2)
+        return relevantEntries.map { entry in
+            switch entry.role {
+            case .assistant:
+                return GeminiService.Message(role: .model, text: entry.text)
+            case .user:
+                return GeminiService.Message(role: .user, text: entry.text)
+            case .system:
+                return GeminiService.Message(role: .system, text: entry.text)
+            }
+        }
+    }
+
+    private func registerUserMessage(_ text: String) {
+        lastUserPrompt = text
+        appendConversationEntry(ConversationEntry(role: .user, text: text))
+    }
+
+    private func registerAssistantMessage(_ text: String) {
+        lastAssistantResponse = text
+        appendConversationEntry(ConversationEntry(role: .assistant, text: text))
+    }
+
+    private func appendConversationEntry(_ entry: ConversationEntry) {
+        conversationEntries.append(entry)
+        trimConversationIfNeeded()
+        conversationStore.save(conversationEntries)
+    }
+
+    private func trimConversationIfNeeded() {
+        let maxEntries = contextLimit * 2
+        if conversationEntries.count > maxEntries {
+            conversationEntries = Array(conversationEntries.suffix(maxEntries))
         }
     }
 
@@ -281,7 +405,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
         guard !text.isEmpty else { return }
 
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        let preferredVoice = AVSpeechSynthesisVoice(language: selectedSpeechLocale.id)
+        utterance.voice = preferredVoice ?? AVSpeechSynthesisVoice(language: "en-US")
         utterance.rate = Float(voiceRate)
         utterance.pitchMultiplier = Float(voicePitch)
         utterance.volume = 1.0
@@ -309,7 +434,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 timer.invalidate()
                 return
             }
-            self.speakAmplitude = CGFloat.random(in: 0.35...1.0)
+            let random = CGFloat.random(in: 0.35...1.0)
+            self.speakAmplitude = self.speakAmplitude * 0.6 + random * 0.4
         }
     }
 
@@ -331,7 +457,13 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func present(error: Error) {
-        alertMessage = error.localizedDescription
+        if let jarvisError = error as? JarvisError {
+            alertMessage = jarvisError.errorDescription ?? jarvisError.localizedDescription
+        } else if let urlError = error as? URLError {
+            alertMessage = JarvisError.networkFailure(reason: urlError.localizedDescription).localizedDescription
+        } else {
+            alertMessage = error.localizedDescription
+        }
         showAlert = true
         updateStatusHeadline(with: "Standby")
     }
@@ -362,6 +494,30 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 Task { @MainActor in self?.updateAccessibilityLabel() }
             }
             .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .sink { [weak self] notification in
+                guard let typeValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      AVAudioSession.InterruptionType(rawValue: typeValue) == .began else {
+                    return
+                }
+                Task { @MainActor in
+                    self?.stopListening(userInitiated: true)
+                    self?.stopSpeaking()
+                }
+            }
+            .store(in: &cancellables)
+
+        #if canImport(UIKit)
+        NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.stopListening(userInitiated: true)
+                    self?.stopSpeaking()
+                }
+            }
+            .store(in: &cancellables)
+        #endif
     }
 
     private func handleAutoResume() {
@@ -374,6 +530,23 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private func playChime() {
         AudioServicesPlaySystemSound(1113)
+    }
+
+    private static func buildLocaleOptions() -> [LocaleOption] {
+        let supported = SFSpeechRecognizer.supportedLocales()
+        let formatter = Locale.current
+        return supported.map { locale in
+            let name = formatter.localizedString(forIdentifier: locale.identifier) ?? locale.identifier
+            return LocaleOption(id: locale.identifier, displayName: name.capitalized, locale: locale)
+        }
+        .sorted { $0.displayName < $1.displayName }
+    }
+
+    private static func resolveDefaultLocale(from options: [LocaleOption]) -> LocaleOption {
+        if let match = options.first(where: { $0.id == Locale.current.identifier }) {
+            return match
+        }
+        return options.first(where: { $0.id == "en-US" }) ?? options.first ?? LocaleOption(id: "en-US", displayName: "English (United States)", locale: Locale(identifier: "en-US"))
     }
 }
 

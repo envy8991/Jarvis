@@ -90,6 +90,34 @@ struct SettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
+                Text("Speech & Memory")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+
+                Picker("Listening language", selection: Binding(get: { vm.selectedSpeechLocale }, set: { vm.updateSpeechLocale(to: $0) })) {
+                    ForEach(vm.availableSpeechLocales) { option in
+                        Text(option.displayName).tag(option)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("Jarvis will listen and speak using \(vm.selectedSpeechLocale.displayName).")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+
+                Stepper(value: Binding(get: { vm.contextLimit }, set: { vm.updateConversationLimit($0) }), in: 2...12) {
+                    Text("Conversation memory: \(vm.contextLimit) turns")
+                }
+                .accessibilityLabel("Conversation memory limit")
+
+                if !vm.conversationEntries.isEmpty {
+                    Text("Currently retaining \(vm.conversationEntries.count) messages.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
                 Text("System")
                     .font(.headline)
                     .foregroundStyle(.secondary)
