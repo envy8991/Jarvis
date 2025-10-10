@@ -208,21 +208,26 @@ final class JarvisViewModel: NSObject, ObservableObject {
         missionPhase = .standby
         telemetry = .baseline()
         proactiveIntel = nil
+
+        let storedPreset: VoicePersonaPreset?
         if let storedPresetRaw = defaults.string(forKey: UserDefaultsKeys.voicePreset),
            let preset = VoicePersonaPreset(rawValue: storedPresetRaw) {
-            activeVoicePreset = preset
+            storedPreset = preset
         } else {
-            activeVoicePreset = nil
+            storedPreset = nil
         }
 
-        voiceRate = storedRate
-        voicePitch = storedPitch
-        if let preset = activeVoicePreset {
-            voiceRate = preset.rate
-            voicePitch = preset.pitch
+        var resolvedVoiceRate = storedRate
+        var resolvedVoicePitch = storedPitch
+        if let preset = storedPreset {
+            resolvedVoiceRate = preset.rate
+            resolvedVoicePitch = preset.pitch
             defaults.set(preset.rate, forKey: UserDefaultsKeys.voiceRate)
             defaults.set(preset.pitch, forKey: UserDefaultsKeys.voicePitch)
         }
+        activeVoicePreset = storedPreset
+        voiceRate = resolvedVoiceRate
+        voicePitch = resolvedVoicePitch
         autoResumeListening = storedAutoResume
         playLaunchChime = storedPlayChime
         verboseStatus = storedVerbose
