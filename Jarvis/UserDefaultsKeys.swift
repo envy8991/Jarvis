@@ -7,4 +7,7 @@ enum UserDefaultsKeys {
     static let autoResume = "JarvisAutoResumeListening"
     static let playChime = "JarvisPlayLaunchChime"
     static let verbose = "JarvisVerboseStatus"
+    static let localeIdentifier = "JarvisSpeechLocaleIdentifier"
+    static let conversationHistory = "JarvisConversationHistory"
+    static let conversationLimit = "JarvisConversationLimit"
 }

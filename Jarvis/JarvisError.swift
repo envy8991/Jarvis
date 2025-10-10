@@ -7,6 +7,10 @@ enum JarvisError: LocalizedError {
     case microphoneDenied
     case missingAPIKey
     case emptyResponse
+    case networkFailure(reason: String)
+    case decodingFailure
+    case requestTimeout
+    case serviceRateLimited
 
     var errorDescription: String? {
         switch self {
@@ -29,6 +33,14 @@ enum JarvisError: LocalizedError {
             return "Add your Gemini API key in Settings to enable Jarvis's intelligence."
         case .emptyResponse:
             return "Jarvis was unable to find a suitable answer."
+        case .networkFailure(let reason):
+            return "Jarvis couldn't reach the Gemini service: \(reason)."
+        case .decodingFailure:
+            return "Jarvis received an unexpected response format from Gemini."
+        case .requestTimeout:
+            return "Gemini took too long to respond. Please try again."
+        case .serviceRateLimited:
+            return "Gemini is temporarily rate limiting requests. Give it a moment and try again."
         }
     }
 }

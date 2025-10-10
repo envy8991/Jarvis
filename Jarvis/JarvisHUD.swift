@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct JarvisHUD: View {
     @EnvironmentObject var vm: JarvisViewModel
@@ -67,7 +70,7 @@ struct JarvisHUD: View {
 
                         ConversationView()
                             .environmentObject(vm)
-                            .frame(maxWidth: 520)
+                            .frame(maxWidth: 560)
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                     .padding(.horizontal)
@@ -156,15 +159,67 @@ struct JarvisHUD: View {
 
 private struct ConversationView: View {
     @EnvironmentObject var vm: JarvisViewModel
+    @State private var manualPrompt: String = ""
+    @FocusState private var isPromptFocused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let prompt = vm.lastUserPrompt, !prompt.isEmpty {
-                conversationRow(title: "You", text: prompt, alignment: .leading, color: .white.opacity(0.9))
+        VStack(spacing: 16) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 14) {
+                        if vm.conversationEntries.isEmpty {
+                            Text("Awaiting your first directive.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.vertical, 32)
+                        } else {
+                            ForEach(vm.conversationEntries) { entry in
+                                ConversationRow(entry: entry)
+                                    .transition(.move(edge: entry.role == .user ? .leading : .trailing).combined(with: .opacity))
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .onChange(of: vm.conversationEntries.last?.id) { id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo(id, anchor: .bottom)
+                    }
+                }
+                .onAppear {
+                    if let id = vm.conversationEntries.last?.id {
+                        proxy.scrollTo(id, anchor: .bottom)
+                    }
+                }
             }
 
-            if let response = vm.lastAssistantResponse, !response.isEmpty {
-                conversationRow(title: "Jarvis", text: response, alignment: .trailing, color: .cyan.opacity(0.9))
+            if let latency = vm.lastResponseLatency {
+                Text("Response latency: \(latency, format: .number.precision(.fractionLength(2)))s")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(.opacity)
+            }
+
+            HStack(spacing: 12) {
+                TextField("Type a directive for Jarvis", text: $manualPrompt, axis: .vertical)
+                    .lineLimit(1...4)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(vm.isProcessing)
+                    .focused($isPromptFocused)
+                    .submitLabel(.send)
+                    .onSubmit(sendManualPrompt)
+
+                Button(action: sendManualPrompt) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .padding(10)
+                        .background(Capsule().fill(Color.cyan.opacity(canSendPrompt ? 0.35 : 0.12)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSendPrompt)
             }
         }
         .padding(18)
@@ -174,21 +229,90 @@ private struct ConversationView: View {
             RoundedRectangle(cornerRadius: 22)
                 .stroke(Color.cyan.opacity(0.25), lineWidth: 1)
         )
-        .animation(.easeInOut, value: vm.lastUserPrompt)
-        .animation(.easeInOut, value: vm.lastAssistantResponse)
+        .animation(.easeInOut, value: vm.conversationEntries)
+        .animation(.easeInOut, value: vm.lastResponseLatency)
     }
 
-    private func conversationRow(title: String, text: String, alignment: HorizontalAlignment, color: Color) -> some View {
-        VStack(alignment: alignment, spacing: 4) {
-            Text(title)
+    private var canSendPrompt: Bool {
+        !vm.isProcessing && !manualPrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func sendManualPrompt() {
+        let trimmed = manualPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        vm.submitManualPrompt(trimmed)
+        manualPrompt = ""
+        isPromptFocused = false
+    }
+}
+
+private struct ConversationRow: View {
+    let entry: ConversationEntry
+
+    var body: some View {
+        VStack(alignment: stackAlignment, spacing: 6) {
+            Text(headerTitle)
                 .font(.caption.smallCaps())
-                .foregroundStyle(color)
-            Text(text)
+                .foregroundStyle(roleColor.opacity(0.9))
+
+            Text(entry.text)
                 .font(.body.weight(.medium))
-                .foregroundStyle(color)
-                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(roleColor)
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+                .padding(12)
+                .background(roleColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+            Text(entry.timestamp, style: .time)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
         }
-        .frame(maxWidth: .infinity, alignment: alignment == .leading ? .leading : .trailing)
-        .transition(.move(edge: alignment == .leading ? .leading : .trailing).combined(with: .opacity))
+        .frame(maxWidth: .infinity, alignment: frameAlignment)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button {
+                copyToPasteboard(entry.text)
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+            }
+        }
+    }
+
+    private var stackAlignment: HorizontalAlignment {
+        switch entry.role {
+        case .user: return .leading
+        case .assistant: return .trailing
+        case .system: return .center
+        }
+    }
+
+    private var frameAlignment: Alignment {
+        switch entry.role {
+        case .user: return .leading
+        case .assistant: return .trailing
+        case .system: return .center
+        }
+    }
+
+    private var headerTitle: String {
+        switch entry.role {
+        case .user: return "You"
+        case .assistant: return "Jarvis"
+        case .system: return "System"
+        }
+    }
+
+    private var roleColor: Color {
+        switch entry.role {
+        case .user: return .white
+        case .assistant: return .cyan
+        case .system: return .yellow
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = text
+        #endif
     }
 }
