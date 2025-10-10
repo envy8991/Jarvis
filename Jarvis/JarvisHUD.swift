@@ -40,7 +40,7 @@ struct JarvisHUD: View {
                             systemImage: vm.primarySystemImage
                         )
                         .frame(width: min(size.width * 0.5, 360), height: min(size.width * 0.5, 360))
-                        .accessibilityLabel(vm.accessibilityLabel)
+                        .accessibilityLabel(vm.accessibilityStatusLabel)
                         .accessibilityHint("Double-tap to interact with Jarvis")
 
                         StatusStack()
