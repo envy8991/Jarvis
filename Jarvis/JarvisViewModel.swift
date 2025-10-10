@@ -225,7 +225,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             defaults.set(preset.rate, forKey: UserDefaultsKeys.voiceRate)
             defaults.set(preset.pitch, forKey: UserDefaultsKeys.voicePitch)
         }
-        activeVoicePreset = storedPreset
+        _activeVoicePreset = Published(initialValue: storedPreset)
         voiceRate = resolvedVoiceRate
         voicePitch = resolvedVoicePitch
         autoResumeListening = storedAutoResume
