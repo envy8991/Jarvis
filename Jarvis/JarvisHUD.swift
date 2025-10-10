@@ -2,30 +2,30 @@ import SwiftUI
 
 struct JarvisHUD: View {
     @EnvironmentObject private var vm: JarvisViewModel
-    @State private var starfield = Star.generateField(count: 120)
-    @State private var glyphs = DataGlyph.generateGlyphs()
-    @State private var auraPhase: Double = 0
-    @State private var orbitPhase: Double = 0
 
     var body: some View {
         GeometryReader { geo in
-            TimelineView(.animation) { timeline in
-                let timestamp = timeline.date.timeIntervalSinceReferenceDate
-                render(for: geo.size, time: timestamp)
-            }
+            render(for: geo.size)
         }
     }
 
     @ViewBuilder
-    private func render(for size: CGSize, time: TimeInterval) -> some View {
+    private func render(for size: CGSize) -> some View {
         let isCompact = size.width < 700
-        let orbSize = orbDimension(for: size.width, isCompact: isCompact)
+        let controlSize = orbDimension(for: size.width, isCompact: isCompact)
 
         ZStack {
-            HolographicBackground(stars: starfield, time: time)
-                .ignoresSafeArea()
+            LinearGradient(
+                colors: [
+                    Color(red: 0.04, green: 0.11, blue: 0.18),
+                    Color.black
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
 
-            VStack(spacing: 28) {
+            VStack(spacing: isCompact ? 24 : 32) {
                 Group {
                     if isCompact {
                         VStack(spacing: 20) {
@@ -33,24 +33,24 @@ struct JarvisHUD: View {
                                 DiagnosticsGrid(snapshot: vm.telemetry)
                             }
 
-                            VStack(spacing: 20) {
-                                CoreOrb(
-                                    time: time,
-                                    auraPhase: auraPhase,
-                                    orbitPhase: orbitPhase,
-                                    glyphs: glyphs,
-                                    action: vm.handlePrimaryAction,
-                                    pulseColor: pulseColor,
-                                    systemImage: vm.primarySystemImage,
-                                    size: orbSize
+                            VStack(spacing: 16) {
+                                primaryControlButton(size: controlSize)
+
+                                AudioWaveform(
+                                    amplitude: vm.currentAmplitude,
+                                    state: vm.waveformState
                                 )
-                                .accessibilityLabel(vm.accessibilityStatusLabel)
-                                .accessibilityHint("Double-tap to interact with Jarvis")
+                                .frame(height: 80)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .padding(.horizontal, 20)
+                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
                                 StatusStack()
                                     .environmentObject(vm)
                                     .frame(maxWidth: .infinity)
                             }
+                            .frame(maxWidth: .infinity)
 
                             HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
                                 EnvironmentReadout(environment: vm.telemetry.environment)
@@ -64,19 +64,18 @@ struct JarvisHUD: View {
                             }
                             .frame(maxWidth: size.width > 820 ? 260 : .infinity)
 
-                            VStack(spacing: 24) {
-                                CoreOrb(
-                                    time: time,
-                                    auraPhase: auraPhase,
-                                    orbitPhase: orbitPhase,
-                                    glyphs: glyphs,
-                                    action: vm.handlePrimaryAction,
-                                    pulseColor: pulseColor,
-                                    systemImage: vm.primarySystemImage,
-                                    size: orbSize
+                            VStack(spacing: 20) {
+                                primaryControlButton(size: controlSize)
+
+                                AudioWaveform(
+                                    amplitude: vm.currentAmplitude,
+                                    state: vm.waveformState
                                 )
-                                .accessibilityLabel(vm.accessibilityStatusLabel)
-                                .accessibilityHint("Double-tap to interact with Jarvis")
+                                .frame(height: 80)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .padding(.horizontal, 24)
+                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
                                 StatusStack()
                                     .environmentObject(vm)
@@ -109,14 +108,6 @@ struct JarvisHUD: View {
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .task {
-            withAnimation(.easeInOut(duration: 3).repeatForever(autoreverses: true)) {
-                auraPhase = .pi * 2
-            }
-            withAnimation(.linear(duration: 12).repeatForever(autoreverses: false)) {
-                orbitPhase = .pi * 2
-            }
-        }
     }
 
     private var pulseColor: Color {
@@ -133,199 +124,34 @@ struct JarvisHUD: View {
         let proposed = min(width * scale, upperBound)
         return max(proposed, lowerBound)
     }
-}
 
-// MARK: - Background
-
-private struct HolographicBackground: View {
-    let stars: [Star]
-    let time: TimeInterval
-
-    var body: some View {
-        Canvas { context, size in
-            let baseGradient = Gradient(colors: [
-                Color.black,
-                Color(red: 0.02, green: 0.1, blue: 0.18),
-                Color(red: 0.01, green: 0.04, blue: 0.12)
-            ])
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .radialGradient(
-                    baseGradient,
-                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.45),
-                    startRadius: 0,
-                    endRadius: max(size.width, size.height)
-                )
-            )
-
-            for star in stars {
-                let jitter = CGFloat(sin(time * star.speed + star.seed)) * 12 * (1 - star.depth)
-                var position = CGPoint(x: star.position.x * size.width, y: star.position.y * size.height)
-                position.x += jitter
-                position.y += CGFloat(cos(time * star.speed + star.seed)) * 18 * (1 - star.depth)
-                position.x.formTruncatingRemainder(dividingBy: size.width)
-                position.y.formTruncatingRemainder(dividingBy: size.height)
-
-                let starSize = star.baseSize * CGFloat(1.1 + sin(time * star.speed + star.seed) * 0.2)
-                let rect = CGRect(origin: CGPoint(x: position.x, y: position.y), size: CGSize(width: starSize, height: starSize))
-                context.fill(Path(ellipseIn: rect), with: .color(Color.cyan.opacity(0.1 + 0.5 * (1 - star.depth))))
-            }
-
-            let sweepCount = 6
-            for index in 0..<sweepCount {
-                let progress = (time / 6 + Double(index) / Double(sweepCount)).truncatingRemainder(dividingBy: 1)
-                let angle = Angle(degrees: progress * 360)
-                var sweepTransform = CGAffineTransform.identity
-                sweepTransform = sweepTransform.translatedBy(x: size.width / 2, y: size.height / 2)
-                sweepTransform = sweepTransform.rotated(by: CGFloat(angle.radians))
-
-                var path = Path()
-                path.move(to: .zero)
-                path.addLine(to: CGPoint(x: size.width * 0.5, y: 0))
-                path.addLine(to: CGPoint(x: size.width * 0.5, y: 2))
-                path.closeSubpath()
-
-                context.fill(path.applying(sweepTransform), with: .linearGradient(
-                    Gradient(colors: [Color.cyan.opacity(0.18), Color.clear]),
-                    startPoint: CGPoint(x: 0, y: 0),
-                    endPoint: CGPoint(x: size.width * 0.5, y: 0)
-                ))
-            }
-        }
-    }
-}
-
-// MARK: - Core Orb
-
-private struct CoreOrb: View {
-    let time: TimeInterval
-    let auraPhase: Double
-    let orbitPhase: Double
-    let glyphs: [DataGlyph]
-    let action: () -> Void
-    let pulseColor: Color
-    let systemImage: String
-    let size: CGFloat
-
-    var body: some View {
-        Button(action: action) {
-            let baseSize: CGFloat = 360
-            let scale = max(size / baseSize, 0.1)
-
+    private func primaryControlButton(size: CGFloat) -> some View {
+        Button(action: vm.handlePrimaryAction) {
             ZStack {
                 Circle()
-                    .fill(LinearGradient(colors: [Color.black.opacity(0.8), Color.black.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .fill(pulseColor.opacity(0.18))
                     .overlay(
                         Circle()
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                            .stroke(pulseColor.opacity(0.4), lineWidth: 2)
                     )
-                    .shadow(color: pulseColor.opacity(0.3), radius: 20, x: 0, y: 10)
 
-                AnimatedAura(time: time, auraPhase: auraPhase, pulseColor: pulseColor)
+                VStack(spacing: 6) {
+                    Text("PRIMARY")
+                        .font(.caption.smallCaps())
+                        .foregroundStyle(.secondary)
 
-                ForEach(0..<3, id: \.self) { index in
-                    AnimatedRing(index: index, time: time, pulseColor: pulseColor)
+                    Text(vm.missionPhase.displayTitle)
+                        .font(.title2.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(pulseColor)
                 }
-
-                GlyphOrbit(time: time, orbitPhase: orbitPhase, glyphs: glyphs, pulseColor: pulseColor)
-
-                Image(systemName: systemImage)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 84, height: 84)
-                    .foregroundStyle(pulseColor)
-                    .shadow(color: pulseColor.opacity(0.9), radius: 16)
+                .padding()
             }
-            .frame(width: baseSize, height: baseSize)
-            .scaleEffect(scale)
             .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct AnimatedRing: View {
-    let index: Int
-    let time: TimeInterval
-    let pulseColor: Color
-
-    private var rotation: Angle {
-        Angle(degrees: Double(index + 1) * sin(time * 0.35 + Double(index)) * 18)
-    }
-
-    var body: some View {
-        Circle()
-            .strokeBorder(
-                AngularGradient(
-                    gradient: Gradient(colors: [pulseColor.opacity(0.7), .clear, pulseColor.opacity(0.4)]),
-                    center: .center
-                ),
-                lineWidth: CGFloat(10 - index * 2)
-            )
-            .scaleEffect(1 + CGFloat(index) * 0.16)
-            .rotationEffect(rotation)
-            .blur(radius: CGFloat(index) * 1.5)
-            .overlay(
-                Circle()
-                    .trim(from: 0.05, to: 0.35)
-                    .stroke(pulseColor.opacity(0.85), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                    .scaleEffect(1 + CGFloat(index) * 0.2)
-                    .rotationEffect(Angle(degrees: time * Double(index + 1) * 18).normalized)
-            )
-    }
-}
-
-private struct AnimatedAura: View {
-    let time: TimeInterval
-    let auraPhase: Double
-    let pulseColor: Color
-
-    var body: some View {
-        Circle()
-            .fill(pulseColor.opacity(0.15 + 0.1 * sin(time * 1.4)))
-            .scaleEffect(1.25 + 0.08 * CGFloat(sin(time * 1.6 + auraPhase)))
-            .blur(radius: 30)
-            .overlay(
-                Circle()
-                    .stroke(pulseColor.opacity(0.2), lineWidth: 8)
-                    .blur(radius: 12)
-            )
-    }
-}
-
-private struct GlyphOrbit: View {
-    let time: TimeInterval
-    let orbitPhase: Double
-    let glyphs: [DataGlyph]
-    let pulseColor: Color
-
-    var body: some View {
-        ZStack {
-            ForEach(glyphs) { glyph in
-                let angle = Angle(degrees: (Double(glyph.index) / Double(glyphs.count)) * 360 + (time * glyph.speed * 45) + orbitPhase * 30)
-                VStack(spacing: 4) {
-                    Text(glyph.label)
-                        .font(.caption2.smallCaps())
-                        .foregroundStyle(pulseColor.opacity(0.9))
-                    Capsule()
-                        .fill(pulseColor.opacity(0.45))
-                        .frame(width: 2, height: 28)
-                }
-                .padding(6)
-                .background(Color.black.opacity(0.45), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(pulseColor.opacity(0.4), lineWidth: 1)
-                )
-                .offset(x: 0, y: -150)
-                .rotationEffect(angle)
-            }
-        }
-        .overlay(
-            Circle()
-                .stroke(pulseColor.opacity(0.2), style: StrokeStyle(lineWidth: 1.2, dash: [4, 8]))
-                .scaleEffect(1.2)
-        )
+        .accessibilityLabel(vm.accessibilityStatusLabel)
+        .accessibilityHint("Double-tap to interact with Jarvis")
     }
 }
 
@@ -720,52 +546,5 @@ private struct SettingsAccessButton: View {
             Spacer()
         }
         .padding()
-    }
-}
-
-// MARK: - Support Types
-
-private struct Star: Identifiable {
-    let id = UUID()
-    let position: CGPoint
-    let depth: CGFloat
-    let speed: Double
-    let seed: Double
-    let baseSize: CGFloat
-
-    static func generateField(count: Int) -> [Star] {
-        (0..<count).map { _ in
-            Star(
-                position: CGPoint(x: CGFloat.random(in: 0...1), y: CGFloat.random(in: 0...1)),
-                depth: CGFloat.random(in: 0.2...0.95),
-                speed: Double.random(in: 0.4...1.4),
-                seed: Double.random(in: 0...(.pi * 2)),
-                baseSize: CGFloat.random(in: 0.8...2.8)
-            )
-        }
-    }
-}
-
-private struct DataGlyph: Identifiable {
-    let id = UUID()
-    let index: Int
-    let label: String
-    let speed: Double
-
-    static func generateGlyphs() -> [DataGlyph] {
-        let labels = ["ARC-REACTOR", "PROTOCOL", "SHIELDING", "NETWORK", "VIBRANIUM", "SATLINK", "DIAGNOSTICS", "SUBROUTINE"]
-        return labels.enumerated().map { index, label in
-            DataGlyph(index: index, label: label, speed: Double.random(in: 0.6...1.2))
-        }
-    }
-
-    var primarySystemImage: String {
-        "waveform"
-    }
-}
-
-private extension Angle {
-    var normalized: Angle {
-        Angle(degrees: degrees.truncatingRemainder(dividingBy: 360))
     }
 }
