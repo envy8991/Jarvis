@@ -84,7 +84,7 @@ struct SettingsView: View {
     }
 }
 
-private enum SettingsTab: String, CaseIterable, Identifiable {
+enum SettingsTab: String, CaseIterable, Identifiable {
     case systems
     case security
     case personality
@@ -184,8 +184,9 @@ private struct SecurityConsole: View {
     @Binding var isApiKeySecure: Bool
 
     var body: some View {
+        let provider = vm.selectedModelProvider
         VStack(alignment: .leading, spacing: 18) {
-            Text("Gemini Credentials")
+            Text("\(provider.displayName) Credentials")
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
@@ -215,6 +216,10 @@ private struct SecurityConsole: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.cyan)
+
+            Text("Provide your \(provider.apiKeyDisplayName) to enable responses.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
 
             Divider().overlay(Color.cyan.opacity(0.2))
 
@@ -316,6 +321,23 @@ private struct IntegrationsConsole: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            Text("Intelligence Engine")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            Picker("Conversational model", selection: Binding(get: { vm.selectedModelProvider }, set: { vm.updateModelProvider(to: $0) })) {
+                ForEach(JarvisViewModel.LanguageModelProvider.allCases) { provider in
+                    Text(provider.displayName).tag(provider)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Text(vm.selectedModelProvider.integrationDetail)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+
+            Divider().overlay(Color.cyan.opacity(0.2))
+
             Text("Speech & Locale")
                 .font(.headline)
                 .foregroundStyle(.secondary)
