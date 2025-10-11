@@ -25,78 +25,83 @@ struct JarvisHUD: View {
             )
             .ignoresSafeArea()
 
-            VStack(spacing: isCompact ? 24 : 32) {
-                Group {
-                    if isCompact {
-                        VStack(spacing: 20) {
-                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
-                                DiagnosticsGrid(snapshot: vm.telemetry)
-                            }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: isCompact ? 24 : 32) {
+                    Group {
+                        if isCompact {
+                            VStack(spacing: 20) {
+                                HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
+                                    DiagnosticsGrid(snapshot: vm.telemetry)
+                                }
 
-                            VStack(spacing: 16) {
-                                primaryControlButton(size: controlSize)
+                                VStack(spacing: 16) {
+                                    primaryControlButton(size: controlSize)
 
-                                AudioWaveform(
-                                    amplitude: vm.currentAmplitude,
-                                    state: vm.waveformState
-                                )
-                                .frame(height: 80)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                                .padding(.horizontal, 20)
-                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-
-                                StatusStack()
-                                    .environmentObject(vm)
+                                    AudioWaveform(
+                                        amplitude: vm.currentAmplitude,
+                                        state: vm.waveformState
+                                    )
+                                    .frame(height: 80)
                                     .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .padding(.horizontal, 20)
+                                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+
+                                    StatusStack()
+                                        .environmentObject(vm)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .frame(maxWidth: .infinity)
+
+                                HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
+                                    EnvironmentReadout(environment: vm.telemetry.environment)
+                                }
                             }
                             .frame(maxWidth: .infinity)
+                        } else {
+                            HStack(alignment: .top, spacing: 24) {
+                                HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
+                                    DiagnosticsGrid(snapshot: vm.telemetry)
+                                }
+                                .frame(maxWidth: size.width > 820 ? 260 : .infinity)
 
-                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
-                                EnvironmentReadout(environment: vm.telemetry.environment)
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    } else {
-                        HStack(alignment: .top, spacing: 24) {
-                            HUDPanel(title: "SYSTEM DIAGNOSTICS", subtitle: vm.missionPhase.displayTitle, icon: "dial.max.fill") {
-                                DiagnosticsGrid(snapshot: vm.telemetry)
-                            }
-                            .frame(maxWidth: size.width > 820 ? 260 : .infinity)
+                                VStack(spacing: 20) {
+                                    primaryControlButton(size: controlSize)
 
-                            VStack(spacing: 20) {
-                                primaryControlButton(size: controlSize)
-
-                                AudioWaveform(
-                                    amplitude: vm.currentAmplitude,
-                                    state: vm.waveformState
-                                )
-                                .frame(height: 80)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 10)
-                                .padding(.horizontal, 24)
-                                .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-
-                                StatusStack()
-                                    .environmentObject(vm)
+                                    AudioWaveform(
+                                        amplitude: vm.currentAmplitude,
+                                        state: vm.waveformState
+                                    )
+                                    .frame(height: 80)
                                     .frame(maxWidth: .infinity)
-                            }
+                                    .padding(.vertical, 10)
+                                    .padding(.horizontal, 24)
+                                    .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
 
-                            HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
-                                EnvironmentReadout(environment: vm.telemetry.environment)
+                                    StatusStack()
+                                        .environmentObject(vm)
+                                        .frame(maxWidth: .infinity)
+                                }
+
+                                HUDPanel(title: "ENVIRONMENT SCAN", subtitle: vm.telemetry.environment.displayTitle, icon: "sensor.tag.radiowaves.forward") {
+                                    EnvironmentReadout(environment: vm.telemetry.environment)
+                                }
+                                .frame(maxWidth: size.width > 820 ? 260 : .infinity)
                             }
-                            .frame(maxWidth: size.width > 820 ? 260 : .infinity)
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
+                    }
+
+                    HUDPanel(title: "MISSION FEED", subtitle: "LIVE THREAD", icon: "timeline.selection") {
+                        ConversationTimeline()
+                            .environmentObject(vm)
                     }
                 }
-
-                HUDPanel(title: "MISSION FEED", subtitle: "LIVE THREAD", icon: "timeline.selection") {
-                    ConversationTimeline()
-                        .environmentObject(vm)
-                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(size.width > 600 ? 32 : 20)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: size.height, alignment: .center)
             }
-            .padding(size.width > 600 ? 32 : 20)
 
             SettingsAccessButton()
                 .environmentObject(vm)
