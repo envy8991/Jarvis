@@ -213,6 +213,21 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var selectedSpeechLocale: LocaleOption
     @Published private(set) var lastResponseLatency: TimeInterval?
     @Published private(set) var readinessStatuses: [ReadinessStatus]
+    @Published private(set) var speechAuthorizationReadiness: ReadinessStatus = ReadinessStatus(
+        label: "Speech Interface",
+        detail: "Assessing speech authorization.",
+        level: .pending
+    )
+    @Published private(set) var microphonePermissionReadiness: ReadinessStatus = ReadinessStatus(
+        label: "Microphone",
+        detail: "Awaiting microphone status.",
+        level: .pending
+    )
+    @Published private(set) var recognizerReadiness: ReadinessStatus = ReadinessStatus(
+        label: "Voice Channel",
+        detail: "Calibrating systems.",
+        level: .pending
+    )
 
     private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
@@ -331,16 +346,21 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func refreshReadinessSnapshot() {
+        rebuildSpeechAuthorizationReadiness()
+        rebuildMicrophonePermissionReadiness()
+        rebuildRecognizerReadiness()
+
         readinessStatuses = [
-            speechReadinessStatus(),
-            microphoneReadinessStatus(),
+            recognizerReadiness,
+            speechAuthorizationReadiness,
+            microphonePermissionReadiness,
             networkReadinessStatus(),
             autoResumeStatus(),
             verboseStatusRow()
         ]
     }
 
-    private func speechReadinessStatus() -> ReadinessStatus {
+    private func rebuildSpeechAuthorizationReadiness() {
         let level: ReadinessStatus.Level
         let detail: String
 
@@ -370,10 +390,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
             detail = "Speech recognition status unknown."
         }
 
-        return ReadinessStatus(label: "Speech Interface", detail: detail, level: level)
+        speechAuthorizationReadiness = ReadinessStatus(label: "Speech Interface", detail: detail, level: level)
     }
 
-    private func microphoneReadinessStatus() -> ReadinessStatus {
+    private func rebuildMicrophonePermissionReadiness() {
         let level: ReadinessStatus.Level
         let detail: String
 
@@ -392,7 +412,101 @@ final class JarvisViewModel: NSObject, ObservableObject {
             detail = "Microphone permission status unknown."
         }
 
-        return ReadinessStatus(label: "Microphone", detail: detail, level: level)
+        microphonePermissionReadiness = ReadinessStatus(label: "Microphone", detail: detail, level: level)
+    }
+
+    private func rebuildRecognizerReadiness() {
+        guard let recognizer = speechRecognizer else {
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Speech recognition unavailable for \(selectedSpeechLocale.displayName).",
+                level: .blocked
+            )
+            return
+        }
+
+        switch speechAuthorizationState {
+        case .authorized:
+            break
+        case .notDetermined:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Awaiting speech authorization to initialize channel.",
+                level: .pending
+            )
+            return
+        case .denied:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Grant speech recognition access to engage the channel.",
+                level: .blocked
+            )
+            return
+        case .restricted:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Speech recognition is restricted on this device.",
+                level: .blocked
+            )
+            return
+        @unknown default:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Speech authorization status unknown.",
+                level: .pending
+            )
+            return
+        }
+
+        switch microphonePermissionState {
+        case .granted:
+            break
+        case .denied:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Allow microphone access to open the channel.",
+                level: .blocked
+            )
+            return
+        case .undetermined:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Awaiting microphone permission to open the channel.",
+                level: .pending
+            )
+            return
+        @unknown default:
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Microphone permission status unknown.",
+                level: .pending
+            )
+            return
+        }
+
+        if recognizer.isAvailable == false {
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Speech recognition temporarily offline. Monitoring link.",
+                level: .pending
+            )
+            return
+        }
+
+        if isListening {
+            recognizerReadiness = ReadinessStatus(
+                label: "Voice Channel",
+                detail: "Channel open. Listening for directives.",
+                level: .ready
+            )
+            return
+        }
+
+        recognizerReadiness = ReadinessStatus(
+            label: "Voice Channel",
+            detail: "Ready for activation at \(selectedSpeechLocale.displayName).",
+            level: .ready
+        )
     }
 
     private func networkReadinessStatus() -> ReadinessStatus {
@@ -552,6 +666,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
             transcriptBuffer = ""
             micAmplitude = 0
             updateMissionPhase(.listening, headlineOverride: "Listening")
+            refreshReadinessSnapshot()
             if playLaunchChime {
                 playChime()
             }
@@ -661,6 +776,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         deactivateAudioSession()
         isListening = false
         micAmplitude = 0
+        refreshReadinessSnapshot()
 
         if userInitiated {
             updateMissionPhase(.standby, headlineOverride: "Standby")
@@ -977,6 +1093,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 Task { @MainActor in
                     self?.updateAccessibilityLabel()
                     self?.recalculateMissionPhase()
+                    self?.refreshReadinessSnapshot()
                 }
             }
             .store(in: &cancellables)
