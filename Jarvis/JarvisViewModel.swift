@@ -289,6 +289,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
         super.init()
 
+        speechRecognizer?.delegate = self
+
         trimConversationIfNeeded()
         if let lastUser = conversationEntries.last(where: { $0.role == .user }) {
             lastUserPrompt = lastUser.text
@@ -347,6 +349,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
             if speechRecognizer == nil {
                 level = .blocked
                 detail = "Speech recognition unavailable for \(selectedSpeechLocale.displayName)."
+            } else if speechRecognizer?.isAvailable == false {
+                level = .pending
+                detail = "Speech recognition temporarily unavailable. Monitoring for readiness."
             } else {
                 level = .ready
                 detail = "Calibrated for \(selectedSpeechLocale.displayName)."
@@ -506,7 +511,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
         selectedSpeechLocale = option
         UserDefaults.standard.set(option.id, forKey: UserDefaultsKeys.localeIdentifier)
         speechRecognizer = SFSpeechRecognizer(locale: option.locale)
-        if speechRecognizer == nil {
+        if let recognizer = speechRecognizer {
+            recognizer.delegate = self
+        } else {
             present(error: JarvisError.speechUnavailable)
         }
         refreshReadinessSnapshot()
@@ -1068,6 +1075,17 @@ private extension JarvisViewModel {
         speakAmplitude = 0
         isSpeaking = false
         updateMissionPhase(.standby, headlineOverride: "Standby")
+    }
+}
+
+extension JarvisViewModel: SFSpeechRecognizerDelegate {
+    nonisolated func speechRecognizer(_ speechRecognizer: SFSpeechRecognizer, availabilityDidChange available: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.refreshReadinessSnapshot()
+            let statusMessage = available ? "Speech recognition online" : "Speech recognition temporarily offline"
+            self.updateStatusHeadline(with: statusMessage)
+        }
     }
 }
 
