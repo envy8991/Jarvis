@@ -148,15 +148,14 @@ private struct SystemsConsole: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Live Diagnostics")
+            Text("System Readiness")
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                DiagnosticsTile(title: "CPU Load", value: vm.telemetry.cpuUsage, unit: "%")
-                DiagnosticsTile(title: "Network", value: vm.telemetry.networkLoad, unit: "%")
-                DiagnosticsTile(title: "Integrity", value: vm.telemetry.systemIntegrity, unit: "%", accent: .green)
-                DiagnosticsTile(title: "Latency", value: vm.telemetry.latency * 1000, unit: "ms", accent: .yellow)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(vm.readinessStatuses) { status in
+                    StatusRow(status: status)
+                }
             }
 
             Divider().overlay(Color.cyan.opacity(0.2))
@@ -346,39 +345,43 @@ private struct IntegrationsConsole: View {
     }
 }
 
-private struct DiagnosticsTile: View {
-    let title: String
-    let value: Double
-    let unit: String
-    var accent: Color = .cyan
+private struct StatusRow: View {
+    let status: JarvisViewModel.ReadinessStatus
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.caption.smallCaps())
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value, format: .number.precision(.fractionLength(1)))
-                    .font(.title3.monospacedDigit())
-                    .foregroundStyle(accent)
-                Text(unit)
-                    .font(.footnote)
-                    .foregroundStyle(accent.opacity(0.7))
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Circle()
+                .fill(status.accentColor)
+                .frame(width: 10, height: 10)
+                .shadow(color: status.accentColor.opacity(0.6), radius: 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(status.label)
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text(status.statusLabel.uppercased())
+                        .font(.caption.smallCaps())
+                        .foregroundStyle(status.accentColor)
+                }
+
+                if !status.detail.isEmpty {
+                    Text(status.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            ProgressView(value: normalizedValue)
-                .tint(accent)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var normalizedValue: Double {
-        switch unit {
-        case "%": return min(max(value / 100, 0), 1)
-        case "ms": return min(max(value / 250, 0), 1)
-        default: return 0
-        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(status.accentColor.opacity(0.35), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(status.label) status \(status.statusLabel)")
+        .accessibilityValue(status.detail)
     }
 }
 
