@@ -1084,6 +1084,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         showAlert = true
         updateMissionPhase(.standby, headlineOverride: "Standby")
         refreshReadinessSnapshot()
+        handleAutoResume()
     }
 
     private func configureObservers() {
@@ -1113,10 +1114,18 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
         $isProcessing
             .dropFirst()
-            .sink { [weak self] _ in
+            .removeDuplicates()
+            .sink { [weak self] newValue in
                 Task { @MainActor in
-                    self?.updateAccessibilityLabel()
-                    self?.recalculateMissionPhase()
+                    guard let self else { return }
+                    self.updateAccessibilityLabel()
+                    self.recalculateMissionPhase()
+                    if newValue == false,
+                       self.autoResumeListening,
+                       self.isSpeaking == false,
+                       self.isListening == false {
+                        self.handleAutoResume()
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -1147,7 +1156,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func handleAutoResume() {
-        guard autoResumeListening, !isProcessing, !isListening else { return }
+        guard autoResumeListening, !isProcessing, !isListening, !isSpeaking else { return }
         Task {
             try? await Task.sleep(nanoseconds: 700_000_000)
             await beginListening()
