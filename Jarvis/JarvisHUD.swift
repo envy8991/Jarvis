@@ -197,6 +197,13 @@ private struct StatusStack: View {
                 )
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
+
+            VStack(spacing: 10) {
+                ReadinessSummaryRow(status: vm.recognizerReadiness)
+                ReadinessSummaryRow(status: vm.speechAuthorizationReadiness)
+                ReadinessSummaryRow(status: vm.microphonePermissionReadiness)
+            }
+            .transition(.opacity)
         }
     }
 }
@@ -240,6 +247,47 @@ private struct HUDPanel<Content: View>: View {
             RoundedRectangle(cornerRadius: 24)
                 .stroke(Color.cyan.opacity(0.32), lineWidth: 1)
         )
+    }
+}
+
+private struct ReadinessSummaryRow: View {
+    let status: JarvisViewModel.ReadinessStatus
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Circle()
+                .fill(status.accentColor)
+                .frame(width: 10, height: 10)
+                .shadow(color: status.accentColor.opacity(0.6), radius: 4)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(status.label.uppercased())
+                        .font(.caption.smallCaps())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(status.statusLabel.uppercased())
+                        .font(.caption2.smallCaps())
+                        .foregroundStyle(status.accentColor)
+                }
+
+                if !status.detail.isEmpty {
+                    Text(status.detail)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(status.accentColor.opacity(0.3), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(status.label) status \(status.statusLabel)")
+        .accessibilityValue(status.detail)
     }
 }
 
