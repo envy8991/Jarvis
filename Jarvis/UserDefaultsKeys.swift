@@ -11,4 +11,5 @@ enum UserDefaultsKeys {
     static let conversationHistory = "JarvisConversationHistory"
     static let conversationLimit = "JarvisConversationLimit"
     static let voicePreset = "JarvisVoicePreset"
+    static let modelProvider = "JarvisModelProvider"
 }

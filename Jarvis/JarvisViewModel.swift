@@ -84,6 +84,41 @@ final class JarvisViewModel: NSObject, ObservableObject {
         }
     }
 
+    enum LanguageModelProvider: String, CaseIterable, Identifiable, Hashable {
+        case gemini
+        case chatGPT
+
+        var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .gemini: return "Gemini"
+            case .chatGPT: return "ChatGPT"
+            }
+        }
+
+        var readinessLabel: String {
+            switch self {
+            case .gemini: return "Gemini Link"
+            case .chatGPT: return "OpenAI Link"
+            }
+        }
+
+        var apiKeyDisplayName: String {
+            switch self {
+            case .gemini: return "Gemini API key"
+            case .chatGPT: return "OpenAI API key"
+            }
+        }
+
+        var integrationDetail: String {
+            switch self {
+            case .gemini: return "Jarvis will route prompts through Google Gemini for responses."
+            case .chatGPT: return "Jarvis will use OpenAI's ChatGPT for conversational intelligence."
+            }
+        }
+    }
+
     struct EnvironmentSnapshot {
         var atmosphericPressure: Double
         var temperature: Double
@@ -213,6 +248,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var selectedSpeechLocale: LocaleOption
     @Published private(set) var lastResponseLatency: TimeInterval?
     @Published private(set) var readinessStatuses: [ReadinessStatus]
+    @Published private(set) var selectedModelProvider: LanguageModelProvider
     @Published private(set) var speechAuthorizationReadiness: ReadinessStatus = ReadinessStatus(
         label: "Speech Interface",
         detail: "Assessing speech authorization.",
@@ -235,6 +271,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     private let speechSynthesizer = AVSpeechSynthesizer()
     private let geminiService: GeminiService
+    private let chatGPTService: ChatGPTService
+    private let apiKeyProvider: () -> String?
 
     private var cancellables = Set<AnyCancellable>()
     private var amplitudeTimer: Timer?
@@ -300,7 +338,14 @@ final class JarvisViewModel: NSObject, ObservableObject {
         lastConnectivityIssue = nil
 
         let apiKeyKey = UserDefaultsKeys.apiKey
-        geminiService = GeminiService(apiKeyProvider: { UserDefaults.standard.string(forKey: apiKeyKey) })
+        let providerClosure = { UserDefaults.standard.string(forKey: apiKeyKey) }
+        apiKeyProvider = providerClosure
+        geminiService = GeminiService(apiKeyProvider: providerClosure)
+        chatGPTService = ChatGPTService(apiKeyProvider: providerClosure)
+
+        let storedProviderRaw = defaults.string(forKey: UserDefaultsKeys.modelProvider)
+        let resolvedProvider = LanguageModelProvider(rawValue: storedProviderRaw ?? "") ?? .gemini
+        selectedModelProvider = resolvedProvider
 
         super.init()
 
@@ -510,16 +555,17 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func networkReadinessStatus() -> ReadinessStatus {
-        let apiKey = geminiService.apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let provider = selectedModelProvider
+        let apiKey = apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if apiKey.isEmpty {
-            return ReadinessStatus(label: "Gemini Link", detail: "Add your Gemini API key to enable responses.", level: .pending)
+            return ReadinessStatus(label: provider.readinessLabel, detail: "Add your \(provider.apiKeyDisplayName) to enable responses.", level: .pending)
         }
 
         if let issue = lastConnectivityIssue {
-            return ReadinessStatus(label: "Gemini Link", detail: issue, level: .pending)
+            return ReadinessStatus(label: provider.readinessLabel, detail: issue, level: .pending)
         }
 
-        return ReadinessStatus(label: "Gemini Link", detail: "Credentials loaded. Ready for deployment.", level: .ready)
+        return ReadinessStatus(label: provider.readinessLabel, detail: "\(provider.displayName) credentials loaded. Ready for deployment.", level: .ready)
     }
 
     private func autoResumeStatus() -> ReadinessStatus {
@@ -559,7 +605,20 @@ final class JarvisViewModel: NSObject, ObservableObject {
         lastConnectivityIssue = nil
         refreshReadinessSnapshot()
         guard verboseStatus else { return }
-        statusHeadline = "Gemini credentials updated"
+        statusHeadline = "\(selectedModelProvider.displayName) credentials updated"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            self?.statusHeadline = nil
+        }
+    }
+
+    func updateModelProvider(to newProvider: LanguageModelProvider) {
+        guard newProvider != selectedModelProvider else { return }
+        selectedModelProvider = newProvider
+        UserDefaults.standard.set(newProvider.rawValue, forKey: UserDefaultsKeys.modelProvider)
+        lastConnectivityIssue = nil
+        refreshReadinessSnapshot()
+        guard verboseStatus else { return }
+        statusHeadline = "Switched to \(newProvider.displayName)"
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.statusHeadline = nil
         }
@@ -807,6 +866,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
         stopSpeaking()
         let history = conversationContext()
+        let provider = selectedModelProvider
         registerUserMessage(trimmed)
 
         isProcessing = true
@@ -816,7 +876,13 @@ final class JarvisViewModel: NSObject, ObservableObject {
         Task {
             let start = Date()
             do {
-                let reply = try await geminiService.generateResponse(for: trimmed, history: history, systemPrompt: systemPrompt)
+                let reply: String
+                switch provider {
+                case .gemini:
+                    reply = try await geminiService.generateResponse(for: trimmed, history: history, systemPrompt: systemPrompt)
+                case .chatGPT:
+                    reply = try await chatGPTService.generateResponse(for: trimmed, history: history, systemPrompt: systemPrompt)
+                }
                 await MainActor.run {
                     self.registerAssistantMessage(reply)
                     self.isProcessing = false
@@ -836,16 +902,16 @@ final class JarvisViewModel: NSObject, ObservableObject {
         }
     }
 
-    private func conversationContext() -> [GeminiService.Message] {
+    private func conversationContext() -> [LanguageModelMessage] {
         let relevantEntries = conversationEntries.suffix(contextLimit * 2)
         return relevantEntries.map { entry in
             switch entry.role {
             case .assistant:
-                return GeminiService.Message(role: .model, text: entry.text)
+                return LanguageModelMessage(role: .assistant, text: entry.text)
             case .user:
-                return GeminiService.Message(role: .user, text: entry.text)
+                return LanguageModelMessage(role: .user, text: entry.text)
             case .system:
-                return GeminiService.Message(role: .system, text: entry.text)
+                return LanguageModelMessage(role: .system, text: entry.text)
             }
         }
     }
@@ -1068,9 +1134,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
             case .networkFailure(let reason):
                 lastConnectivityIssue = "Connection issue: \(reason)"
             case .requestTimeout:
-                lastConnectivityIssue = "Request to Gemini timed out."
+                lastConnectivityIssue = "\(selectedModelProvider.displayName) request timed out."
             case .serviceRateLimited:
-                lastConnectivityIssue = "Gemini temporarily rate limited responses."
+                lastConnectivityIssue = "\(selectedModelProvider.displayName) temporarily rate limited responses."
             default:
                 break
             }

@@ -30,17 +30,17 @@ enum JarvisError: LocalizedError {
         case .microphoneDenied:
             return "Microphone access is required for Jarvis to hear you."
         case .missingAPIKey:
-            return "Add your Gemini API key in Settings to enable Jarvis's intelligence."
+            return "Add your AI service API key in Settings to enable Jarvis's intelligence."
         case .emptyResponse:
             return "Jarvis was unable to find a suitable answer."
         case .networkFailure(let reason):
-            return "Jarvis couldn't reach the Gemini service: \(reason)."
+            return "Jarvis couldn't reach the AI service: \(reason)."
         case .decodingFailure:
-            return "Jarvis received an unexpected response format from Gemini."
+            return "Jarvis received an unexpected response format from the AI service."
         case .requestTimeout:
-            return "Gemini took too long to respond. Please try again."
+            return "The AI service took too long to respond. Please try again."
         case .serviceRateLimited:
-            return "Gemini is temporarily rate limiting requests. Give it a moment and try again."
+            return "The AI service is temporarily rate limiting requests. Give it a moment and try again."
         }
     }
 }
