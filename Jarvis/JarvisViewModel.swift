@@ -144,6 +144,41 @@ final class JarvisViewModel: NSObject, ObservableObject {
         let category: Category
     }
 
+    struct ReadinessStatus: Identifiable {
+        enum Level {
+            case ready
+            case pending
+            case blocked
+            case info
+
+            var accentColor: Color {
+                switch self {
+                case .ready: return Color.green
+                case .pending: return Color.yellow
+                case .blocked: return Color.red
+                case .info: return Color.cyan.opacity(0.7)
+                }
+            }
+
+            var statusLabel: String {
+                switch self {
+                case .ready: return "Ready"
+                case .pending: return "Pending"
+                case .blocked: return "Action Needed"
+                case .info: return "Configured"
+                }
+            }
+        }
+
+        let id = UUID()
+        let label: String
+        let detail: String
+        let level: Level
+
+        var accentColor: Color { level.accentColor }
+        var statusLabel: String { level.statusLabel }
+    }
+
     private enum PromptSource: Equatable {
         case voice
         case manual
@@ -177,6 +212,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     @Published private(set) var contextLimit: Int
     @Published private(set) var selectedSpeechLocale: LocaleOption
     @Published private(set) var lastResponseLatency: TimeInterval?
+    @Published private(set) var readinessStatuses: [ReadinessStatus]
 
     private var speechRecognizer: SFSpeechRecognizer?
     private let audioEngine = AVAudioEngine()
@@ -195,6 +231,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private var transcriptBuffer = ""
     private var telemetryCancellable: AnyCancellable?
+    private var speechAuthorizationState: SFSpeechRecognizerAuthorizationStatus
+    private var microphonePermissionState: AVAudioSession.RecordPermission
+    private var lastConnectivityIssue: String?
 
     override init() {
         let defaults = UserDefaults.standard
@@ -240,6 +279,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
         speechRecognizer = SFSpeechRecognizer(locale: resolvedLocale.locale)
 
         conversationEntries = conversationStore.load()
+        readinessStatuses = []
+        speechAuthorizationState = SFSpeechRecognizer.authorizationStatus()
+        microphonePermissionState = AVAudioSession.sharedInstance().recordPermission
+        lastConnectivityIssue = nil
 
         let apiKeyKey = UserDefaultsKeys.apiKey
         geminiService = GeminiService(apiKeyProvider: { UserDefaults.standard.string(forKey: apiKeyKey) })
@@ -259,6 +302,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         configureObservers()
         startAmbientTelemetry()
         updateMissionPhase(.standby, headlineOverride: verboseStatus ? "Systems online" : nil)
+        refreshReadinessSnapshot()
     }
 
     var currentAmplitude: CGFloat {
@@ -284,6 +328,96 @@ final class JarvisViewModel: NSObject, ObservableObject {
         availableLocales
     }
 
+    private func refreshReadinessSnapshot() {
+        readinessStatuses = [
+            speechReadinessStatus(),
+            microphoneReadinessStatus(),
+            networkReadinessStatus(),
+            autoResumeStatus(),
+            verboseStatusRow()
+        ]
+    }
+
+    private func speechReadinessStatus() -> ReadinessStatus {
+        let level: ReadinessStatus.Level
+        let detail: String
+
+        switch speechAuthorizationState {
+        case .authorized:
+            if speechRecognizer == nil {
+                level = .blocked
+                detail = "Speech recognition unavailable for \(selectedSpeechLocale.displayName)."
+            } else {
+                level = .ready
+                detail = "Calibrated for \(selectedSpeechLocale.displayName)."
+            }
+        case .notDetermined:
+            level = .pending
+            detail = "Awaiting permission to access speech recognition."
+        case .denied:
+            level = .blocked
+            detail = "Enable speech recognition access in Settings."
+        case .restricted:
+            level = .blocked
+            detail = "Speech recognition is restricted on this device."
+        @unknown default:
+            level = .pending
+            detail = "Speech recognition status unknown."
+        }
+
+        return ReadinessStatus(label: "Speech Interface", detail: detail, level: level)
+    }
+
+    private func microphoneReadinessStatus() -> ReadinessStatus {
+        let level: ReadinessStatus.Level
+        let detail: String
+
+        switch microphonePermissionState {
+        case .granted:
+            level = .ready
+            detail = "Microphone capture granted."
+        case .denied:
+            level = .blocked
+            detail = "Allow microphone access so Jarvis can hear you."
+        case .undetermined:
+            level = .pending
+            detail = "Awaiting microphone permission."
+        @unknown default:
+            level = .pending
+            detail = "Microphone permission status unknown."
+        }
+
+        return ReadinessStatus(label: "Microphone", detail: detail, level: level)
+    }
+
+    private func networkReadinessStatus() -> ReadinessStatus {
+        let apiKey = geminiService.apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if apiKey.isEmpty {
+            return ReadinessStatus(label: "Gemini Link", detail: "Add your Gemini API key to enable responses.", level: .pending)
+        }
+
+        if let issue = lastConnectivityIssue {
+            return ReadinessStatus(label: "Gemini Link", detail: issue, level: .pending)
+        }
+
+        return ReadinessStatus(label: "Gemini Link", detail: "Credentials loaded. Ready for deployment.", level: .ready)
+    }
+
+    private func autoResumeStatus() -> ReadinessStatus {
+        let detail: String
+        if autoResumeListening {
+            detail = "Enabled. Jarvis will resume listening after speaking."
+        } else {
+            detail = "Disabled. Jarvis awaits manual activation after responses."
+        }
+        return ReadinessStatus(label: "Auto Resume Listening", detail: detail, level: .info)
+    }
+
+    private func verboseStatusRow() -> ReadinessStatus {
+        let detail = verboseStatus ? "Verbose status updates are on." : "Verbose status updates are off."
+        return ReadinessStatus(label: "Verbose Updates", detail: detail, level: .info)
+    }
+
     func handlePrimaryAction() {
         if isProcessing { return }
 
@@ -303,6 +437,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     func notifyApiKeyUpdate() {
+        lastConnectivityIssue = nil
+        refreshReadinessSnapshot()
         guard verboseStatus else { return }
         statusHeadline = "Gemini credentials updated"
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -336,6 +472,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     func updateAutoResumeListening(_ newValue: Bool) {
         autoResumeListening = newValue
         UserDefaults.standard.set(newValue, forKey: UserDefaultsKeys.autoResume)
+        refreshReadinessSnapshot()
     }
 
     func updatePlayLaunchChime(_ newValue: Bool) {
@@ -351,6 +488,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         } else {
             statusHeadline = nil
         }
+        refreshReadinessSnapshot()
     }
 
     func updateConversationLimit(_ newValue: Int) {
@@ -371,6 +509,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
         if speechRecognizer == nil {
             present(error: JarvisError.speechUnavailable)
         }
+        refreshReadinessSnapshot()
     }
 
     func submitManualPrompt(_ prompt: String) {
@@ -425,6 +564,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
             }
         }
 
+        speechAuthorizationState = speechStatus
+        refreshReadinessSnapshot()
+
         guard speechStatus == .authorized else {
             throw JarvisError.speechUnauthorized(status: speechStatus)
         }
@@ -434,6 +576,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 continuation.resume(returning: granted)
             }
         }
+
+        microphonePermissionState = microphoneGranted ? .granted : .denied
+        refreshReadinessSnapshot()
 
         guard microphoneGranted else {
             throw JarvisError.microphoneDenied
@@ -553,6 +698,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
                     self.registerAssistantMessage(reply)
                     self.isProcessing = false
                     self.lastResponseLatency = Date().timeIntervalSince(start)
+                    self.lastConnectivityIssue = nil
+                    self.refreshReadinessSnapshot()
                     self.updateMissionPhase(.responding, headlineOverride: "Response ready")
                     self.speak(text: reply)
                 }
@@ -794,14 +941,26 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private func present(error: Error) {
         if let jarvisError = error as? JarvisError {
+            switch jarvisError {
+            case .networkFailure(let reason):
+                lastConnectivityIssue = "Connection issue: \(reason)"
+            case .requestTimeout:
+                lastConnectivityIssue = "Request to Gemini timed out."
+            case .serviceRateLimited:
+                lastConnectivityIssue = "Gemini temporarily rate limited responses."
+            default:
+                break
+            }
             alertMessage = jarvisError.errorDescription ?? jarvisError.localizedDescription
         } else if let urlError = error as? URLError {
             alertMessage = JarvisError.networkFailure(reason: urlError.localizedDescription).localizedDescription
+            lastConnectivityIssue = "Connection issue: \(urlError.localizedDescription)"
         } else {
             alertMessage = error.localizedDescription
         }
         showAlert = true
         updateMissionPhase(.standby, headlineOverride: "Standby")
+        refreshReadinessSnapshot()
     }
 
     private func configureObservers() {
