@@ -4,35 +4,43 @@ struct SettingsView: View {
     @EnvironmentObject private var vm: JarvisViewModel
     @State private var apiKey: String = UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) ?? ""
     @State private var isApiKeySecure = true
-    @State private var selectedTab: SettingsTab = .systems
+    @State private var selectedTab: SettingsTab
+
+    init(initialTab: SettingsTab = .systems) {
+        _selectedTab = State(initialValue: initialTab)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             header
 
-            TabSelector(selectedTab: $selectedTab)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 20) {
+                    TabSelector(selectedTab: $selectedTab)
 
-            Divider().overlay(Color.cyan.opacity(0.35))
+                    Divider().overlay(Color.cyan.opacity(0.35))
 
-            Group {
-                switch selectedTab {
-                case .systems:
-                    SystemsConsole()
-                        .environmentObject(vm)
-                case .security:
-                    SecurityConsole(apiKey: $apiKey, isApiKeySecure: $isApiKeySecure)
-                        .environmentObject(vm)
-                case .personality:
-                    PersonalityConsole()
-                        .environmentObject(vm)
-                case .integrations:
-                    IntegrationsConsole()
-                        .environmentObject(vm)
+                    Group {
+                        switch selectedTab {
+                        case .systems:
+                            SystemsConsole()
+                                .environmentObject(vm)
+                        case .security:
+                            SecurityConsole(apiKey: $apiKey, isApiKeySecure: $isApiKeySecure)
+                                .environmentObject(vm)
+                        case .personality:
+                            PersonalityConsole()
+                                .environmentObject(vm)
+                        case .integrations:
+                            IntegrationsConsole()
+                                .environmentObject(vm)
+                        }
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .transition(.opacity.combined(with: .move(edge: .trailing)))
-
-            Spacer(minLength: 0)
         }
         .padding(28)
         .frame(maxWidth: 640)
@@ -385,7 +393,22 @@ private struct StatusRow: View {
     }
 }
 
-#Preview {
-    SettingsView()
+#Preview("Systems", traits: .device("iPhone 15 Pro")) {
+    SettingsView(initialTab: .systems)
+        .environmentObject(JarvisViewModel())
+}
+
+#Preview("Security", traits: .device("iPhone 15 Pro")) {
+    SettingsView(initialTab: .security)
+        .environmentObject(JarvisViewModel())
+}
+
+#Preview("Personality", traits: .device("iPhone 15 Pro")) {
+    SettingsView(initialTab: .personality)
+        .environmentObject(JarvisViewModel())
+}
+
+#Preview("Integrations", traits: .device("iPhone 15 Pro")) {
+    SettingsView(initialTab: .integrations)
         .environmentObject(JarvisViewModel())
 }
