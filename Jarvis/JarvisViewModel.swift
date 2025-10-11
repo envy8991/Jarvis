@@ -808,14 +808,13 @@ final class JarvisViewModel: NSObject, ObservableObject {
             guard let self else { return }
 
             if let result {
-                Task { @MainActor in
-                    self.transcriptBuffer = result.bestTranscription.formattedString
-                    self.lastUserPrompt = self.transcriptBuffer
-                }
+                let transcript = result.bestTranscription.formattedString
+                self.transcriptBuffer = transcript
+                self.lastUserPrompt = transcript
 
                 if result.isFinal {
                     self.stopListening(userInitiated: false)
-                    self.handlePrompt(self.transcriptBuffer, source: .voice)
+                    self.handlePrompt(transcript, source: .voice)
                 }
             }
 
