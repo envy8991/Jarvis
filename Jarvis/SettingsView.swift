@@ -148,15 +148,45 @@ private struct SystemsConsole: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Live Diagnostics")
+            Text("Systems Readiness")
                 .font(.headline)
                 .foregroundStyle(.secondary)
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                DiagnosticsTile(title: "CPU Load", value: vm.telemetry.cpuUsage, unit: "%")
-                DiagnosticsTile(title: "Network", value: vm.telemetry.networkLoad, unit: "%")
-                DiagnosticsTile(title: "Integrity", value: vm.telemetry.systemIntegrity, unit: "%", accent: .green)
-                DiagnosticsTile(title: "Latency", value: vm.telemetry.latency * 1000, unit: "ms", accent: .yellow)
+            VStack(alignment: .leading, spacing: 12) {
+                StatusInfoRow(
+                    icon: "bolt.horizontal.fill",
+                    title: "Overall",
+                    status: vm.systemStatusDescriptor,
+                    accent: vm.systemReady ? .green : .orange
+                )
+
+                StatusInfoRow(
+                    icon: "waveform",
+                    title: "Speech Authorization",
+                    status: vm.speechAuthorizationLabel,
+                    accent: vm.speechAuthorizationTint
+                )
+
+                StatusInfoRow(
+                    icon: "mic.fill",
+                    title: "Microphone",
+                    status: vm.microphonePermissionLabel,
+                    accent: vm.microphonePermissionTint
+                )
+
+                StatusInfoRow(
+                    icon: "key.fill",
+                    title: "API Key",
+                    status: vm.apiKeyConfigured ? "Configured" : "Missing",
+                    accent: vm.apiKeyConfigured ? .green : .orange
+                )
+
+                StatusInfoRow(
+                    icon: "cpu",
+                    title: "Speech Engine",
+                    status: vm.speechRecognizerAvailable ? "Available" : "Unavailable",
+                    accent: vm.speechRecognizerAvailable ? .cyan : .red
+                )
             }
 
             Divider().overlay(Color.cyan.opacity(0.2))
@@ -346,39 +376,32 @@ private struct IntegrationsConsole: View {
     }
 }
 
-private struct DiagnosticsTile: View {
+private struct StatusInfoRow: View {
+    let icon: String
     let title: String
-    let value: Double
-    let unit: String
-    var accent: Color = .cyan
+    let status: String
+    var accent: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased())
-                .font(.caption.smallCaps())
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(value, format: .number.precision(.fractionLength(1)))
-                    .font(.title3.monospacedDigit())
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(accent)
+                .frame(width: 26)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title.uppercased())
+                    .font(.caption.smallCaps())
+                    .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(accent)
-                Text(unit)
-                    .font(.footnote)
-                    .foregroundStyle(accent.opacity(0.7))
             }
-            ProgressView(value: normalizedValue)
-                .tint(accent)
+
+            Spacer(minLength: 0)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var normalizedValue: Double {
-        switch unit {
-        case "%": return min(max(value / 100, 0), 1)
-        case "ms": return min(max(value / 250, 0), 1)
-        default: return 0
-        }
     }
 }
 
