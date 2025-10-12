@@ -287,6 +287,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
     private var speechAuthorizationState: SFSpeechRecognizerAuthorizationStatus
     private var microphonePermissionState: AVAudioSession.RecordPermission
     private var lastConnectivityIssue: String?
+    private var lastErrorWasPermissionDenial = false
+    private var hasPresentedPermissionAlert = false
 
     override init() {
         let defaults = UserDefaults.standard
@@ -724,6 +726,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
             isListening = true
             transcriptBuffer = ""
             micAmplitude = 0
+            lastErrorWasPermissionDenial = false
+            hasPresentedPermissionAlert = false
             updateMissionPhase(.listening, headlineOverride: "Listening")
             refreshReadinessSnapshot()
             if playLaunchChime {
@@ -764,6 +768,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
         guard microphoneGranted else {
             throw JarvisError.microphoneDenied
         }
+
+        lastErrorWasPermissionDenial = false
+        hasPresentedPermissionAlert = false
     }
 
     private func startRecording() throws {
@@ -1128,6 +1135,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
     }
 
     private func present(error: Error) {
+        var permissionDenied = false
         if let jarvisError = error as? JarvisError {
             switch jarvisError {
             case .networkFailure(let reason):
@@ -1136,6 +1144,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
                 lastConnectivityIssue = "\(selectedModelProvider.displayName) request timed out."
             case .serviceRateLimited:
                 lastConnectivityIssue = "\(selectedModelProvider.displayName) temporarily rate limited responses."
+            case .speechUnauthorized(let status):
+                permissionDenied = status == .denied || status == .restricted || status == .notDetermined
+            case .microphoneDenied:
+                permissionDenied = true
             default:
                 break
             }
@@ -1146,7 +1158,16 @@ final class JarvisViewModel: NSObject, ObservableObject {
         } else {
             alertMessage = error.localizedDescription
         }
-        showAlert = true
+        lastErrorWasPermissionDenial = permissionDenied
+        if permissionDenied {
+            if !hasPresentedPermissionAlert {
+                showAlert = true
+                hasPresentedPermissionAlert = true
+            }
+        } else {
+            showAlert = true
+            hasPresentedPermissionAlert = false
+        }
         updateMissionPhase(.standby, headlineOverride: "Standby")
         refreshReadinessSnapshot()
         handleAutoResume()
@@ -1222,6 +1243,10 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private func handleAutoResume() {
         guard autoResumeListening, !isProcessing, !isListening, !isSpeaking else { return }
+        if lastErrorWasPermissionDenial,
+           (speechAuthorizationState != .authorized || microphonePermissionState != .granted) {
+            return
+        }
         Task {
             try? await Task.sleep(nanoseconds: 700_000_000)
             await beginListening()
