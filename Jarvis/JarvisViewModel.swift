@@ -364,7 +364,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
         speechRecognizer?.delegate = self
 
-        trimConversationIfNeeded()
+        if trimConversationIfNeeded() {
+            conversationStore.save(conversationEntries)
+        }
         if let lastUser = conversationEntries.last(where: { $0.role == .user }) {
             lastUserPrompt = lastUser.text
         }
@@ -744,7 +746,9 @@ final class JarvisViewModel: NSObject, ObservableObject {
         let clamped = max(2, min(newValue, maxContextLimit))
         contextLimit = clamped
         UserDefaults.standard.set(clamped, forKey: UserDefaultsKeys.conversationLimit)
-        trimConversationIfNeeded()
+        if trimConversationIfNeeded() {
+            conversationStore.save(conversationEntries)
+        }
     }
 
     func updateSpeechLocale(to option: LocaleOption) {
@@ -1007,11 +1011,12 @@ final class JarvisViewModel: NSObject, ObservableObject {
         conversationStore.save(conversationEntries)
     }
 
-    private func trimConversationIfNeeded() {
+    @discardableResult
+    private func trimConversationIfNeeded() -> Bool {
         let maxEntries = contextLimit * 2
-        if conversationEntries.count > maxEntries {
-            conversationEntries = Array(conversationEntries.suffix(maxEntries))
-        }
+        guard conversationEntries.count > maxEntries else { return false }
+        conversationEntries = Array(conversationEntries.suffix(maxEntries))
+        return true
     }
 
     private func speak(text: String) {
