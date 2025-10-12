@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var vm: JarvisViewModel
-    @State private var apiKey: String = UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) ?? ""
+    @State private var apiKey: String = ""
     @State private var isApiKeySecure = true
     @State private var selectedTab: SettingsTab
 
@@ -50,7 +50,11 @@ struct SettingsView: View {
                 .stroke(Color.cyan.opacity(0.35), lineWidth: 1.5)
         )
         .onAppear {
-            apiKey = UserDefaults.standard.string(forKey: UserDefaultsKeys.apiKey) ?? ""
+            apiKey = vm.apiKey(for: vm.selectedModelProvider)
+        }
+        .onChange(of: vm.selectedModelProvider) { newProvider in
+            apiKey = vm.apiKey(for: newProvider)
+            isApiKeySecure = true
         }
     }
 
@@ -246,8 +250,7 @@ private struct SecurityConsole: View {
     }
 
     private func saveApiKey() {
-        UserDefaults.standard.set(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), forKey: UserDefaultsKeys.apiKey)
-        vm.notifyApiKeyUpdate()
+        apiKey = vm.updateAPIKey(apiKey, for: vm.selectedModelProvider)
     }
 }
 

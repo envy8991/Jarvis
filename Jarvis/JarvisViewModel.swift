@@ -117,6 +117,13 @@ final class JarvisViewModel: NSObject, ObservableObject {
             case .chatGPT: return "Jarvis will use OpenAI's ChatGPT for conversational intelligence."
             }
         }
+
+        var userDefaultsKey: String {
+            switch self {
+            case .gemini: return UserDefaultsKeys.geminiAPIKey
+            case .chatGPT: return UserDefaultsKeys.chatGPTAPIKey
+            }
+        }
     }
 
     struct EnvironmentSnapshot {
@@ -272,7 +279,8 @@ final class JarvisViewModel: NSObject, ObservableObject {
     private let speechSynthesizer = AVSpeechSynthesizer()
     private let geminiService: GeminiService
     private let chatGPTService: ChatGPTService
-    private let apiKeyProvider: () -> String?
+    private let geminiAPIKeyProvider: () -> String?
+    private let chatGPTAPIKeyProvider: () -> String?
 
     private var cancellables = Set<AnyCancellable>()
     private var amplitudeTimer: Timer?
@@ -337,15 +345,18 @@ final class JarvisViewModel: NSObject, ObservableObject {
         microphonePermissionState = AVAudioSession.sharedInstance().recordPermission
         lastConnectivityIssue = nil
 
-        let apiKeyKey = UserDefaultsKeys.apiKey
-        let providerClosure = { UserDefaults.standard.string(forKey: apiKeyKey) }
-        apiKeyProvider = providerClosure
-        geminiService = GeminiService(apiKeyProvider: providerClosure)
-        chatGPTService = ChatGPTService(apiKeyProvider: providerClosure)
-
         let storedProviderRaw = defaults.string(forKey: UserDefaultsKeys.modelProvider)
         let resolvedProvider = LanguageModelProvider(rawValue: storedProviderRaw ?? "") ?? .gemini
         selectedModelProvider = resolvedProvider
+
+        JarvisViewModel.migrateLegacyAPIKeyIfNeeded(for: resolvedProvider)
+
+        let geminiProviderClosure = JarvisViewModel.makeAPIKeyProvider(for: .gemini)
+        let chatGPTProviderClosure = JarvisViewModel.makeAPIKeyProvider(for: .chatGPT)
+        geminiAPIKeyProvider = geminiProviderClosure
+        chatGPTAPIKeyProvider = chatGPTProviderClosure
+        geminiService = GeminiService(apiKeyProvider: geminiProviderClosure)
+        chatGPTService = ChatGPTService(apiKeyProvider: chatGPTProviderClosure)
 
         super.init()
 
@@ -388,6 +399,65 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     var availableSpeechLocales: [LocaleOption] {
         availableLocales
+    }
+
+    func apiKey(for provider: LanguageModelProvider) -> String {
+        storedAPIKey(for: provider) ?? ""
+    }
+
+    @discardableResult
+    func updateAPIKey(_ newValue: String, for provider: LanguageModelProvider) -> String {
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let defaults = UserDefaults.standard
+
+        if trimmed.isEmpty {
+            defaults.removeObject(forKey: provider.userDefaultsKey)
+        } else {
+            defaults.set(trimmed, forKey: provider.userDefaultsKey)
+        }
+
+        if provider == selectedModelProvider {
+            notifyApiKeyUpdate()
+        }
+
+        return trimmed
+    }
+
+    private func storedAPIKey(for provider: LanguageModelProvider) -> String? {
+        switch provider {
+        case .gemini:
+            return geminiAPIKeyProvider()
+        case .chatGPT:
+            return chatGPTAPIKeyProvider()
+        }
+    }
+
+    private static func makeAPIKeyProvider(for provider: LanguageModelProvider) -> () -> String? {
+        {
+            Self.storedAPIKeyValue(for: provider)
+        }
+    }
+
+    private static func storedAPIKeyValue(for provider: LanguageModelProvider) -> String? {
+        let defaults = UserDefaults.standard
+        guard let raw = defaults.string(forKey: provider.userDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    private static func migrateLegacyAPIKeyIfNeeded(for provider: LanguageModelProvider) {
+        let defaults = UserDefaults.standard
+        guard let legacy = defaults.string(forKey: UserDefaultsKeys.apiKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !legacy.isEmpty else {
+            return
+        }
+
+        let existing = defaults.string(forKey: provider.userDefaultsKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existing == nil || existing?.isEmpty == true {
+            defaults.set(legacy, forKey: provider.userDefaultsKey)
+        }
     }
 
     private func refreshReadinessSnapshot() {
@@ -556,8 +626,7 @@ final class JarvisViewModel: NSObject, ObservableObject {
 
     private func networkReadinessStatus() -> ReadinessStatus {
         let provider = selectedModelProvider
-        let apiKey = apiKeyProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if apiKey.isEmpty {
+        guard storedAPIKey(for: provider) != nil else {
             return ReadinessStatus(label: provider.readinessLabel, detail: "Add your \(provider.apiKeyDisplayName) to enable responses.", level: .pending)
         }
 
